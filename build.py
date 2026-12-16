@@ -151,7 +151,7 @@ def main():
     for r in recs:
         os.makedirs(os.path.dirname(os.path.join(dist, r["path"])), exist_ok=True)
         shutil.copy(os.path.join(ROOT, r["path"]), os.path.join(dist, r["path"]))
-    for f in ("index.html", "_headers", "bboxy.js"):
+    for f in ("index.html", "_headers", "bboxy.js", "reader.js", "mermaid.min.js"):
         shutil.copy(os.path.join(ROOT, "web", f), dist)
     shutil.copy(os.path.join(ROOT, "viewer/target/wasm32-unknown-unknown/release/viewer.wasm"), dist)
     shutil.copy(os.path.join(ROOT, "ATTRIBUTION.md"), dist)

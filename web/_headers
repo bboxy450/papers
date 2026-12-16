@@ -3,6 +3,8 @@
   X-Content-Type-Options: nosniff
 /papers/*
   Content-Type: text/plain; charset=utf-8
+/corpus/*
+  Content-Type: text/plain; charset=utf-8
 /specs/*
   Content-Type: text/plain; charset=utf-8
 /llms.txt

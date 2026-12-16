@@ -11,49 +11,133 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Index for agents">
 <link rel="alternate" type="application/json" href="/index.json" title="Machine index">
 <style>
-  html, body { margin: 0; height: 100%; background: #0b0d12; color: #c7cedd; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  main { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); height: 100%; }
+  :root { --bg: #0b0d12; --panel: #131722; --line: #232938; --ink: #d5dbe8; --dim: #8591a8; --blue: #95c6ff; --green: #7fd6a0; --amber: #e8c170; --rose: #e59aa8; --violet: #b9a5f5; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  main { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); height: 100%; }
   canvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
-  section { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid #232938; }
-  nav { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 14px; background: #151922; }
-  nav b { color: #fff; font-weight: 600; margin-right: auto; overflow-wrap: anywhere; }
-  a { color: #95c6ff; text-decoration: none; }
+  main > section { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
+  nav { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav b { color: var(--dim); font-weight: 400; margin-right: auto; overflow-wrap: anywhere; }
+  a { color: var(--blue); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  pre { margin: 0; padding: 14px; overflow: auto; flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
-  @media (max-width: 820px) { main { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; } section { border-left: 0; } pre { max-height: none; } }
+  #doc { flex: 1; overflow: auto; padding: 26px clamp(16px, 4vw, 44px) 80px; }
+  #doc > * { max-width: 780px; margin-left: auto; margin-right: auto; }
+  #doc header h1 { font: 600 27px/1.2 ui-sans-serif, system-ui, sans-serif; color: #fff; margin: 12px 0 10px; letter-spacing: -.01em; }
+  .meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--dim); }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--dim); font-size: 11.5px; white-space: nowrap; }
+  .pill.kind { color: var(--violet); border-color: #3b3560; }
+  .pill.good, .pill.observed { color: var(--green); border-color: #285a3d; }
+  .pill.reported { color: var(--amber); border-color: #5c4a1f; }
+  .pill.argued { color: var(--rose); border-color: #5e2d38; }
+  .intent { font: 17px/1.55 Charter, 'Iowan Old Style', Georgia, serif; color: #eef1f7; border-left: 3px solid var(--blue); padding: 2px 0 2px 16px; margin: 14px auto; }
+  .meter { display: flex; gap: 3px; margin-top: 16px; margin-bottom: 6px; }
+  .meter i { font-style: normal; font-size: 11.5px; padding: 3px 8px; border-radius: 4px; background: #1c2230; color: var(--dim); white-space: nowrap; overflow: hidden; min-width: max-content; }
+  .meter .observed, .meter .k-paper { background: #17382a; color: var(--green); }
+  .meter .reported, .meter .k-spec { background: #3a3016; color: var(--amber); }
+  .meter .argued { background: #3b1e26; color: var(--rose); }
+  .meter .k-spec-den, .meter .k-den { background: #2a2548; color: var(--violet); }
+  .block { margin-top: 26px; }
+  .block h2 { font: 600 12px/1 ui-monospace, Menlo, monospace; color: var(--dim); margin: 0 0 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 0 0 8px; display: flex; gap: 12px; align-items: baseline; }
+  .card p { margin: 0; font: 14.5px/1.5 ui-sans-serif, system-ui, sans-serif; min-width: 0; overflow-wrap: anywhere; }
+  .claims .card > b { color: var(--blue); font-weight: 600; min-width: 1.4em; }
+  .evidence .card { border-left: 3px solid var(--line); }
+  .evidence .card.observed { border-left-color: var(--green); } .evidence .card.reported { border-left-color: var(--amber); } .evidence .card.argued { border-left-color: var(--rose); }
+  .origin .card { background: none; border-style: dashed; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips > * { border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; background: var(--panel); overflow-wrap: anywhere; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+  a.card.paper { flex-direction: column; gap: 6px; color: var(--ink); }
+  a.card.paper:hover { border-color: var(--blue); text-decoration: none; }
+  a.card.paper b { font: 600 15px/1.3 ui-sans-serif, system-ui, sans-serif; color: #fff; }
+  a.card.paper p { font-size: 13px; color: #aab3c6; }
+  a.card.paper time, a.card.paper span { color: var(--dim); font-size: 11.5px; }
+  .rows a { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 2px 10px; padding: 7px 4px; border-top: 1px solid var(--line); color: var(--ink); }
+  .rows a:hover { background: var(--panel); text-decoration: none; }
+  .rows .pill { justify-self: start; align-self: start; }
+  .rows b { font: 600 13.5px/1.35 ui-sans-serif, system-ui, sans-serif; }
+  .rows span:last-child { grid-column: 2; color: var(--dim); font: 12.5px/1.4 ui-sans-serif, system-ui, sans-serif; }
+  dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+  dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
+  .rule > span { color: var(--violet); }
+  article { font: 16px/1.65 Charter, 'Iowan Old Style', Georgia, serif; margin-top: 30px; border-top: 1px solid var(--line); padding-top: 8px; overflow-wrap: anywhere; }
+  article h1, article h2, article h3, article h4 { font-family: ui-sans-serif, system-ui, sans-serif; color: #fff; line-height: 1.25; margin: 1.7em 0 .5em; }
+  article h1 { font-size: 22px; } article h2 { font-size: 19px; padding-bottom: 5px; border-bottom: 1px solid var(--line); } article h3 { font-size: 16px; } article h4 { font-size: 14px; color: var(--dim); }
+  article li { margin: .25em 0; } article li.todo, article li.done { list-style: none; } article li.todo::before { content: '\25A1  '; color: var(--dim); } article li.done::before { content: '\2713  '; color: var(--green); }
+  code { font: .86em ui-monospace, SFMono-Regular, Menlo, monospace; background: #1a1f2c; padding: 1px 5px; border-radius: 4px; color: #e6c990; }
+  pre.code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #0f131b; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow: auto; tab-size: 2; color: #c7cedd; }
+  pre.code[data-lang]::before { content: attr(data-lang); float: right; color: var(--dim); font-size: 11px; }
+  blockquote { margin: 1em 0; padding: 2px 16px; border-left: 3px solid var(--violet); background: var(--panel); border-radius: 0 8px 8px 0; }
+  blockquote.warning, blockquote.caution { border-left-color: var(--rose); } blockquote.tip, blockquote.note { border-left-color: var(--green); }
+  .table { overflow-x: auto; margin: 1em 0; }
+  table { border-collapse: collapse; font: 13.5px/1.45 ui-sans-serif, system-ui, sans-serif; width: 100%; }
+  th { text-align: left; color: var(--dim); font-weight: 600; border-bottom: 1px solid #36405a; padding: 6px 10px; white-space: nowrap; }
+  td { border-bottom: 1px solid var(--line); padding: 6px 10px; vertical-align: top; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  figure { margin: 1em 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  figcaption { font: 600 12px/1 ui-monospace, Menlo, monospace; color: var(--dim); margin-bottom: 10px; }
+  .bar { display: grid; grid-template-columns: minmax(90px, 26%) repeat(var(--cols, 1), minmax(0, 1fr)); gap: 14px; align-items: center; font: 12.5px/1.3 ui-sans-serif, system-ui, sans-serif; margin: 5px 0; }
+  .bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #aab3c6; }
+  .bar.head em { font: 600 11.5px/1.2 ui-monospace, Menlo, monospace; color: var(--dim); }
+  .bar div { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .bar i { flex: 0 0 auto; max-width: calc(100% - 4.5em); height: 12px; border-radius: 3px; background: linear-gradient(90deg, #4d86d9, var(--blue)); min-width: 2px; }
+  .bar b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .diagram { text-align: center; overflow-x: auto; } .diagram pre { margin: 0; font: 12px ui-monospace, monospace; text-align: left; } .diagram svg { max-width: 100%; height: auto; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 2em auto; }
+  details { margin-top: 26px; color: var(--dim); } summary { cursor: pointer; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; grid-template-rows: 46vh auto; height: auto; } main > section { border-left: 0; } #doc { overflow: visible; } }
 </style>
 </head>
 <body>
 <main>
   <canvas id="map" tabindex="0" aria-label="Map of every paper and specification. Arrow keys change the selection."></canvas>
   <section>
-    <nav><b id="path">llms.txt</b><a id="raw" href="/llms.txt">raw</a><a href="/llms.txt">llms.txt</a><a href="/index.json">index.json</a><a href="https://github.com/bboxy450/papers">source</a></nav>
-    <pre id="text">Loading the corpus map. Every record is also plain text: /llms.txt lists them.</pre>
+    <nav><a href="#" data-go="">papers</a><b id="path"></b><a id="raw" href="/llms.txt">source record</a><a href="/llms.txt">llms.txt</a><a href="/index.json">index.json</a><a href="https://github.com/bboxy450/papers">repo</a></nav>
+    <div id="doc">Loading the corpus. Every record is also plain text: <a href="/llms.txt">llms.txt</a> lists them.</div>
   </section>
 </main>
 <script type="module">
 import { play } from './bboxy.js';
+import { page, home } from './reader.js';
 const $ = (id) => document.getElementById(id);
+const index = await (await fetch('/index.json')).json();
+const bySlug = new Map(index.records.map((r) => [r.slug, r.path]).reverse());
+const link = (to, label) => { const p = bySlug.get(to.split('/').pop()); const text = label.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`); return p ? `<a href="#${p}" data-go="${p}">${text}</a>` : text; };
+let current = null, game = null, mermaid = null;
 async function show(path) {
+  if (path === current) return;
+  current = path;
   $('path').textContent = path;
-  $('raw').href = '/' + path;
-  history.replaceState(null, '', '#' + path);
-  const r = await fetch('/' + path);
-  if ($('path').textContent === path) { $('text').textContent = r.ok ? await r.text() : `${r.status} ${path}`; $('text').scrollTop = 0; }
+  $('raw').href = '/' + (path || 'llms.txt');
+  history.replaceState(null, '', path ? '#' + path : location.pathname);
+  let html;
+  if (!path) html = home(index, link);
+  else { const r = await fetch('/' + path); html = r.ok ? page(path, await r.text(), link) : `<p>${r.status} ${path}</p>`; }
+  if (current !== path) return;
+  $('doc').innerHTML = html; $('doc').scrollTop = 0;
+  const nodes = $('doc').querySelectorAll('pre.mermaid');
+  if (nodes.length) {
+    // Diagrams: the renderer is 2.5 MB, so it loads only for a record that has one.
+    if (!mermaid) { await new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'), { src: 'mermaid.min.js', onload: ok, onerror: no }))); mermaid = window.mermaid; mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' }); }
+    if (current === path) await mermaid.run({ nodes }).catch(() => {});
+  }
 }
+function go(path) { if (game && path) game.port('goto').inbox.push(new TextEncoder().encode(path)); show(path); }
+document.addEventListener('click', (e) => { const a = e.target.closest('a[data-go]'); if (a) { e.preventDefault(); go(a.dataset.go); } });
+const wanted = decodeURIComponent(location.hash.slice(1));
 try {
   // The servitor draws the map and says which record is selected on port "open".
-  const game = await play($('map'), 'viewer.wasm', { ports: ['open', 'goto'] });
-  const wanted = decodeURIComponent(location.hash.slice(1));
-  if (wanted) game.port('goto').inbox.push(new TextEncoder().encode(wanted));
+  game = await play($('map'), 'viewer.wasm', { ports: ['open', 'goto'] });
+  // The map follows the pointer, so it only drives the page once the person has touched it.
+  let armed = false;
+  for (const ev of ['pointermove', 'pointerdown', 'keydown']) $('map').addEventListener(ev, () => { armed = true; }, { passive: true });
   const out = game.port('open').outbox, utf8 = new TextDecoder();
-  setInterval(() => { let last; while (out.length) last = utf8.decode(out.shift()); if (last) show(last); }, 80);
+  setInterval(() => { let last; while (out.length) last = utf8.decode(out.shift()); if (last && armed) show(last); }, 80);
 } catch (e) {
-  // No WebGL2: the same corpus as a list.
-  const index = await (await fetch('/index.json')).json();
-  $('map').replaceWith(Object.assign(document.createElement('pre'), { innerHTML: index.records.map((r) => `<a href="/${r.path}">${r.path}</a>  ${r.title.replace(/</g, '&lt;')}`).join('\n') }));
-  $('text').textContent = await (await fetch('/llms.txt')).text();
+  // No WebGL2: the page works without the map.
+  $('map').remove(); document.querySelector('main').style.gridTemplateColumns = '1fr';
 }
+go(wanted);
 </script>
 </body>
 </html>

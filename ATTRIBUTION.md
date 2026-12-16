@@ -33,6 +33,8 @@ Every paper carries its own `origin` lines. Keep them when you reuse a paper.
 | `papers/database-as-message-bus.den` | Written for this corpus. Describes the design of Paperclip, a third-party project, credited to its authors. | bboxy450 Software License 1.0-Draft |
 | `specs/singularity/**` | Copied from https://github.com/bboxy450/bboxy450-singularity, directory `.bboxy/specs`, at the commit in `specs/singularity/ORIGIN`. Bytes unchanged; `make check` compares them with the origin. A few origin files are not copied. | Singularity's terms: https://github.com/bboxy450/bboxy450-singularity/blob/main/ATTRIBUTION.md |
 | `web/bboxy.js` | Copied from https://github.com/bboxy450/bboxy450-wasm, `web/bboxy.js`, commit `ee970bbc53f24b4ba9367fd7ab48bc3ab1e11c74`. Header retained. | https://github.com/bboxy450/bboxy450-wasm/blob/main/LICENSE |
+| `web/mermaid.min.js` | Copied from Mermaid 11.4.1, https://github.com/mermaid-js/mermaid, as distributed at https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js. Bytes unchanged. | MIT, https://github.com/mermaid-js/mermaid/blob/develop/LICENSE |
+| `web/reader.js` | Written for this corpus. | bboxy450 Software License 1.0-Draft |
 | `viewer/bboxy450-servitor/**` | Copied by `servitor_new` from the Singularity servitor kit. | Its own `LICENSE` in that directory |
 | `viewer/src/lib.rs` | Adapted from the servitor kit's `screen` template. | bboxy450 Software License 1.0-Draft |
 

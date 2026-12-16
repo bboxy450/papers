@@ -57,6 +57,23 @@ make deploy   # build, wrangler deploy, then fetch and hash every live record
 
 Needs Rust with the `wasm32-unknown-unknown` target, Python 3, `gh` and `npx wrangler`.
 
+## The reader
+
+The record is the source; the page is compiled from it in the browser by
+`web/reader.js`. Nothing is pre-rendered and agents never read it.
+
+| In the record | On the page |
+|---|---|
+| `title`, `status`, `author` | heading with kind and status pills |
+| `intent` | the lead paragraph |
+| `claims`, `acceptance` | numbered cards |
+| `evidence` | cards graded observed, reported or argued, with a bar of the counts |
+| `origin`, `cites` | origin cards and link chips |
+| `body` Markdown | prose, tables, code |
+| a table column that is all numbers | a bar chart under the table |
+| a `mermaid` fence | a drawn diagram (Mermaid, loaded only when needed) |
+| anything else in the record | shown as written, so nothing is hidden |
+
 ## The map servitor
 
 - **Job:** show every paper and spec as a tile and say which one is selected.

@@ -97,6 +97,15 @@ spec Corpus {
     - `web/_headers` sets `text/plain` for records and
       `Access-Control-Allow-Origin: *`.
 
+    ## The reader
+
+    The record is the source and the page is compiled from it in the browser by
+    `web/reader.js`: header fields become blocks (intent, numbered claims, graded
+    evidence, origin, cites), the body becomes prose, a table column that is all
+    numbers becomes a bar chart, and a mermaid fence becomes a drawn diagram.
+    Fields with no block of their own are shown as written. Agents never read
+    the page.
+
     ## The map servitor
 
     One `no_std` Rust crate, `viewer/`, compiled to `viewer.wasm` and run in the
