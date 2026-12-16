@@ -21,6 +21,7 @@ A paper is a Den header record (`proposal` kind): typed fields and a Markdown bo
 | Field | Meaning |
 |---|---|
 | `title` | what it is about |
+| `author`, `contact` | always Boxy (bboxy450); the contact is the only address a paper may contain |
 | `intent` | the thesis in one sentence |
 | `claims` | the statements a reader can test |
 | `evidence` | which claims are Observed, Reported by a source, or Argued |
@@ -38,6 +39,8 @@ It has no `paper` kind yet, so papers use `proposal`, the kind for a design offe
 |---|---|
 | `papers/` | the papers |
 | `specs/singularity/` | Singularity's specifications, copied unchanged at the commit in `ORIGIN` |
+| `corpus/corpus.den` | what this corpus is, the publishing rules, the pipeline and the decisions |
+| `forbidden.sha256` | hashes of words that must never be published; the words are not in the repository |
 | `viewer/` | the map servitor: one `no_std` Rust crate compiled to `viewer.wasm` |
 | `web/` | the page, the headers and the WASM web host |
 | `build.py` | records → `dist/`, `index.json`, `llms.txt`, and the servitor's table |
@@ -48,7 +51,7 @@ It has no `paper` kind yet, so papers use `proposal`, the kind for a design offe
 
 ```sh
 make          # check, build viewer.wasm, write dist/
-make check    # Den soundness, required fields, links, specs equal to origin
+make check    # Den soundness, required fields, links, the identity gate, specs equal to origin
 make deploy   # build, wrangler deploy, then fetch and hash every live record
 ```
 
@@ -66,6 +69,7 @@ no ports granted it still runs: the table is compiled in.
 
 ## Adding a paper
 
-Write `papers/<slug>.den`, run `make check`, then `make deploy`.
+Write `papers/<slug>.den`, run `make check`, then `make deploy`. The rules for what may be
+published are in [corpus/corpus.den](corpus/corpus.den).
 
 Reuse and credit: [ATTRIBUTION.md](ATTRIBUTION.md).

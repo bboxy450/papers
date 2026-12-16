@@ -1,0 +1,650 @@
+module papers.`agent-cli-drivers`
+
+proposal AgentCliDrivers {
+  title  "Driving coding agent CLIs without a terminal: a driver reference"
+  status Published on date"2026-05-05"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Every major coding agent CLI has a non-interactive mode with machine-readable output, so one driver interface (start, stream events, result, usage) can run any of them."
+  claims "Each CLI offers a run-to-completion command, stdin prompts and a JSON or streaming-JSON output",
+         "Authentication differs per vendor and is the main per-driver work",
+         "Versions and flags are from May 2026 and will have changed; check each tool's help before use"
+  evidence "Reported: collected from each tool's documentation and help output in May 2026; not re-verified",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's reference note of May 2026"
+  body """
+    # AI Coding Agent CLI Harnesses — Driver Implementation Reference
+
+    **Date:** 2026-05-05  
+    **Purpose:** Exact CLI interface specs for implementing AgentDriver classes
+
+    ---
+
+    ## 1. OpenAI Codex CLI
+
+    **npm package:** `@openai/codex`  
+    **Binary:** `codex`  
+    **Install:** `npm install -g @openai/codex` or `brew install --cask codex`  
+    **Current version:** 0.128.0  
+    **GitHub:** https://github.com/openai/codex  
+
+    **Architecture note:** The npm package ships a pre-built Rust binary. The Rust implementation is the maintained CLI (TypeScript CLI is legacy). The Rust binary is the default.
+
+    ### Non-Interactive Mode
+
+    ```bash
+    # Primary non-interactive command — runs to completion and exits
+    codex exec "your task here"
+
+    # Pipe stdin as prompt
+    echo "your task" | codex exec
+
+    # Pipe + inline prompt (stdin appended as <stdin> block)
+    echo "my output" | codex exec "Summarize this concisely"
+
+    # Run without persisting session files
+    codex exec --ephemeral "your task"
+    ```
+
+    ### Key Flags
+
+    ```
+    codex                           # interactive TUI
+    codex exec PROMPT               # non-interactive, runs to completion
+    codex exec --ephemeral PROMPT   # non-interactive, no session persistence
+    codex --sandbox read-only       # sandbox policy flag
+    codex --sandbox workspace-write
+    codex --sandbox danger-full-access
+    codex mcp-server                # expose Codex as MCP server
+    ```
+
+    ### Model Selection
+
+    Set in `~/.codex/config.toml`:
+    ```toml
+    model = "gpt-5.5"
+    approval_policy = "on-request"   # or "never" for fully unattended
+    sandbox_mode = "workspace-write"
+    ```
+
+    Or per-run with inline config override:
+    ```bash
+    codex -c 'model="gpt-5.5"' exec "task"
+    codex -c 'sandbox_mode="workspace-write"' exec "task"
+    ```
+
+    ### Output Format
+
+    - Interactive TUI mode: full terminal UI
+    - `codex exec`: plain text output printed to terminal, exits when done
+    - No built-in JSON stream output mode documented
+    - `RUST_LOG=debug codex exec ...` for verbose debug output
+
+    ### API Key / Auth
+
+    ```bash
+    # API key auth
+    export OPENAI_API_KEY="sk-..."
+
+    # OR: ChatGPT account auth (Plus/Pro plan)
+    # Run `codex` → "Sign in with ChatGPT" → browser OAuth
+    ```
+
+    ### Session / Continue
+
+    - `codex exec` is stateless by default (ephemeral sessions unless you omit `--ephemeral`)
+    - Session rollout files are persisted by default (in `~/.codex/`) for resume
+    - No explicit `--continue` flag documented; sessions resume via TUI
+
+    ### Sandbox Modes
+
+    | Mode | Behavior |
+    |------|----------|
+    | `read-only` | Default, read-only filesystem |
+    | `workspace-write` | Can write within current workspace, no network |
+    | `danger-full-access` | No sandboxing |
+
+    ### Piping / stdin
+
+    Yes — `echo "task" | codex exec` works. Both stdin and argument can be combined.
+
+    ### Pricing
+
+    Uses OpenAI API (gpt-5.5, gpt-4.1, etc.) at standard API rates.  
+    If using ChatGPT Plus/Pro plan: included in subscription.  
+    GPT-5.5: ~$15/1M input, $60/1M output (estimated at research time).
+
+    ---
+
+    ## 2. Google Gemini CLI
+
+    **npm package:** `@google/gemini-cli`  
+    **Binary:** `gemini`  
+    **Install:** `npm install -g @google/gemini-cli` or `brew install gemini-cli`  
+    **Current version:** 0.40.1  
+    **GitHub:** https://github.com/google-gemini/gemini-cli  
+
+    ### Non-Interactive Mode (Headless)
+
+    ```bash
+    # Simple non-interactive prompt — outputs plain text
+    gemini -p "Explain the architecture of this codebase"
+
+    # With JSON output (structured)
+    gemini -p "Explain the architecture" --output-format json
+
+    # With streaming JSON (newline-delimited JSON events, good for monitoring)
+    gemini -p "Run tests and deploy" --output-format stream-json
+    ```
+
+    ### Key Flags
+
+    ```
+    gemini                                         # interactive mode
+    gemini -p "prompt"                             # non-interactive / headless
+    gemini -m gemini-2.5-flash                     # specify model
+    gemini --output-format json                    # structured JSON output
+    gemini --output-format stream-json             # NDJSON streaming events
+    gemini --include-directories ../lib,../docs    # add directories to context
+    gemini --yolo                                  # auto-approve all actions (YOLO mode)
+    gemini --approval-mode=auto_edit               # auto-approve edit tools
+    gemini --approval-mode=plan                    # read-only/plan mode
+    ```
+
+    ### Model Flag
+
+    ```bash
+    gemini -m gemini-2.5-pro
+    gemini -m gemini-2.5-flash
+    gemini -m gemini-3-pro
+    ```
+
+    ### Output Formats
+
+    | Format | Description |
+    |--------|-------------|
+    | (default) | Plain text, interactive TUI |
+    | `--output-format json` | Structured JSON response |
+    | `--output-format stream-json` | Newline-delimited JSON events (NDJSON) for real-time streaming |
+
+    ### API Key / Auth
+
+    Three auth methods:
+
+    ```bash
+    # Option 1: Google OAuth (free tier: 60 req/min, 1000 req/day)
+    gemini  # → "Sign in with Google" → browser
+
+    # Option 2: Gemini API Key
+    export GEMINI_API_KEY="your-key"
+    gemini
+
+    # Option 3: Vertex AI (enterprise)
+    export GOOGLE_API_KEY="your-key"
+    export GOOGLE_GENAI_USE_VERTEXAI=true
+    gemini
+
+    # For org with Gemini Code Assist license:
+    export GOOGLE_CLOUD_PROJECT="YOUR_PROJECT_ID"
+    gemini
+    ```
+
+    ### Session / Continue
+
+    - Gemini CLI has **conversation checkpointing** — save and resume sessions
+    - `/checkpoint` command in interactive mode to save state
+    - `--output-format stream-json` sessions can be resumed by thread
+    - No explicit `--session-id` continue flag documented; uses checkpointing feature
+
+    ### Piping / stdin
+
+    Not explicitly documented for non-interactive mode, but `-p` flag covers the use case.
+
+    ### Pricing
+
+    - **Free tier** (Google OAuth): 60 req/min, 1000 req/day
+    - **API key free tier**: 1000 req/day with Gemini 3 (mix of flash and pro)
+    - **Gemini 2.5 Pro**: ~$1.25/1M input, $10/1M output (via API)
+    - **Gemini 3 Flash**: ~$0.075/1M input, $0.30/1M output (via API)
+
+    ### Context Files
+
+    `GEMINI.md` in project root serves as system context (analogous to `CLAUDE.md`).
+
+    ---
+
+    ## 3. Amp by Sourcegraph
+
+    **npm package:** `@sourcegraph/amp`  
+    **Binary:** `amp`  
+    **Install:** `curl -fsSL https://ampcode.com/install.sh | bash` (recommended, auto-updates via Bun)  
+    **Or npm:** `npm install -g @sourcegraph/amp`  
+    **Current version:** 0.0.1777957191  
+    **Website:** https://ampcode.com  
+    **Manual:** https://ampcode.com/manual  
+
+    ### Non-Interactive / Execute Mode
+
+    ```bash
+    # Execute mode: send task, wait for completion, print final message, exit
+    amp -x "what files in this folder are markdown files?"
+    amp --execute "what files in this folder are markdown files?"
+
+    # Pipe stdin as task
+    echo "what package manager is used here?" | amp -x
+
+    # Pipe stdin + explicit prompt (agent sees both)
+    cat ~/.vimrc | amp -x "which colorscheme is used?"
+
+    # Allow destructive tool use in execute mode
+    amp --dangerously-allow-all -x "Run sed to replace 2024 with 2025 in README."
+
+    # Redirect stdout triggers execute mode automatically
+    echo "what is 2+2?" | amp > response.txt
+    ```
+
+    ### Streaming JSON Output
+
+    ```bash
+    # Execute with NDJSON stream output
+    amp --execute "what is 3 + 5?" --stream-json
+
+    # Include thinking blocks in stream
+    amp --execute "task" --stream-json --stream-json-thinking
+
+    # Continue a thread with streaming
+    amp threads continue --execute "now add 8 to that" --stream-json
+
+    # Stdin + execute + stream
+    echo "analyze this code" | amp --execute --stream-json
+
+    # JSON input via stdin (for images, complex messages)
+    jq -c . <<'EOF' | amp -x --stream-json --stream-json-input
+    {
+      "type": "user",
+      "message": { ... }
+    }
+    EOF
+    ```
+
+    ### Key Flags
+
+    ```
+    amp                              # interactive mode
+    amp -x "task"                    # execute mode (short for --execute)
+    amp --execute "task"             # execute mode
+    amp --dangerously-allow-all      # skip all permission prompts
+    amp --stream-json                # NDJSON output (with --execute)
+    amp --stream-json-thinking       # include thinking blocks in JSON
+    amp --stream-json-input          # accept NDJSON on stdin as input
+    amp --mcp-config '{"srv":{...}}' # inject MCP server config inline
+    amp --jetbrains                  # connect to JetBrains IDE
+    amp threads continue             # continue last thread
+    amp threads continue --execute "task"  # continue thread non-interactively
+    amp skill add owner/repo/skill   # install a skill
+    amp permissions list --builtin   # list built-in permission rules
+    amp tools list                   # list available tools
+    ```
+
+    ### Agent Modes
+
+    | Mode | Model | Use Case |
+    |------|-------|----------|
+    | `smart` | Claude Opus 4.7 | Default, unconstrained state-of-the-art |
+    | `rush` | Claude Haiku 4.5 | Faster, cheaper, small well-defined tasks |
+    | `deep` | GPT-5.5 | Deep reasoning, extended thinking |
+
+    Switch modes: `Ctrl+O` → `mode` in interactive; no flag for execute mode.
+
+    ### Subagent Models
+
+    | Subagent | Model |
+    |----------|-------|
+    | Review | Gemini 3.1 Pro |
+    | Search | Gemini 3 Flash |
+    | Oracle | GPT-5.4 |
+    | Librarian | Claude Sonnet 4.6 |
+    | Handoff | Gemini 3 Flash |
+    | Titling | Claude Haiku 4.5 |
+
+    ### API Key / Auth
+
+    ```bash
+    # Set access token (from ampcode.com/settings)
+    export AMP_API_KEY="your-access-token"
+
+    # Interactive login: just run `amp`, prompts on first run
+    amp
+    ```
+
+    **Note:** Execute mode (`amp -x`) consumes paid credits. Amp Free only applies to interactive use.
+
+    ### Session / Continue
+
+    ```bash
+    # Continue last thread interactively
+    amp threads continue
+
+    # Continue last thread non-interactively
+    amp threads continue --execute "follow-up task"
+
+    # Reference a specific thread by ID in a new thread
+    amp -x "implement the plan from @T-7f395a45-7fae-4983-8de0-d02e61d30183"
+    ```
+
+    When using `--stream-json-input`, Amp exits only after both the assistant is done AND stdin is closed.
+
+    ### Output Schema
+
+    NDJSON with one JSON object per line. Schema at https://ampcode.com/manual/appendix#message-schema.
+
+    ### Context Files
+
+    `AGENTS.md` in project root (also reads `CLAUDE.md` and `AGENT.md` as fallback).  
+    User-level: `~/.config/amp/AGENTS.md`
+
+    ### Pricing
+
+    Pay-as-you-go, no markup for individuals. Uses Claude Opus 4.7 (smart), Claude Haiku 4.5 (rush), GPT-5.5 (deep). Pricing passes through model provider rates.
+
+    ---
+
+    ## 4. Plandex
+
+    **Binary:** `plandex` (alias: `pdx`)  
+    **Install:** `curl -sL https://plandex.ai/install.sh | bash`  
+    **GitHub:** https://github.com/plandex-ai/plandex  
+    **Docs:** https://docs.plandex.ai  
+
+    **Important note:** Plandex Cloud shut down on 2025-10-03. Must use self-hosted or local mode with Docker. Uses OpenRouter.ai or direct provider keys.
+
+    ### Non-Interactive Mode
+
+    Plandex is primarily REPL-based. The closest to non-interactive is the `tell` command with an inline prompt:
+
+    ```bash
+    # Start REPL in a project directory
+    plandex
+    pdx
+
+    # Non-interactive: pass prompt inline
+    plandex tell "add a cancel button to the left of the submit button"
+    pdx t "add a cancel button..."
+
+    # From file
+    plandex tell --file prompt.txt
+
+    # Pipe data into context, then tell
+    npm test | plandex load
+    plandex tell "fix all failing tests"
+    ```
+
+    ### Key Tell Flags
+
+    ```
+    plandex tell "task"
+      --file/-f path       read prompt from file
+      --stop/-s            stop after single response (no auto-continue)
+      --no-build/-n        don't build changes into pending updates
+      --bg                 run in background
+      --auto-update-context   auto-confirm context updates
+      --auto-load-context     auto-load context via project map
+      --apply/-a           auto-apply changes
+      --skip-commit        don't commit to git
+    ```
+
+    ### REPL Startup Flags (Autonomy & Model)
+
+    ```bash
+    # Autonomy levels
+    plandex --full         # Full-Auto: auto-apply, auto-exec, auto-debug
+    plandex --semi         # Semi-Auto: auto-load context
+    plandex --plus         # Plus: auto-update context, auto-commit
+    plandex --basic        # Basic: auto-continue plans only
+    plandex --no-auto      # Step-by-step
+
+    # Mode
+    plandex --tell         # start in tell/implementation mode
+    plandex --chat         # start in chat mode
+
+    # Model packs
+    plandex --daily         # balanced (default)
+    plandex --strong        # more capable, higher cost
+    plandex --cheap         # less capable, lower cost
+    plandex --reasoning     # reasoning model for planning
+    plandex --oss           # open source models
+    plandex --gemini-planner   # Gemini 2.5 Pro for planning
+    plandex --o3-planner       # OpenAI o3-medium for planning
+    plandex --r1-planner       # DeepSeek R1 for planning
+    plandex --opus-planner     # Anthropic Opus 4 for planning
+    ```
+
+    ### Session / Continue
+
+    ```bash
+    # Continue current plan
+    plandex continue
+    pdx c
+
+    # Continue with flags
+    plandex continue --stop  # single response only
+
+    # Plan management
+    plandex plans            # list all plans
+    plandex cd some-plan     # switch to a plan
+    plandex new              # start new plan
+    ```
+
+    ### API Key
+
+    ```bash
+    export OPENROUTER_API_KEY="..."    # primary (covers all models via OpenRouter)
+    export OPENAI_API_KEY="..."        # direct OpenAI
+    export ANTHROPIC_API_KEY="..."     # direct Anthropic
+    export GOOGLE_API_KEY="..."        # direct Google
+    ```
+
+    ### Context Management
+
+    ```bash
+    plandex load component.ts           # load file into context
+    plandex load lib -r                 # recursive directory
+    plandex load . --tree               # directory layout only
+    plandex load . --map                # function/class signatures map
+    plandex load https://example.com   # load URL content
+    npm test | plandex load            # pipe output into context
+    plandex ls                          # list context
+    plandex rm file.ts                  # remove from context
+    ```
+
+    ### Output Format
+
+    Plain text in terminal. No JSON mode. Plans use a diff sandbox (changes stay separate until applied).
+
+    ### Pricing
+
+    Self-hosted with your own API keys. Cost depends on model selected:
+    - Daily pack: balanced (Claude Sonnet-class + others via OpenRouter)
+    - Strong pack: Claude Opus / GPT-4.1 class
+    - Cheap pack: Haiku / Flash class
+
+    ---
+
+    ## 5. Claude Code (job-runner / this system)
+
+    **npm package:** `@anthropic-ai/claude-code`  
+    **Binary:** `claude`  
+    **Install:** `npm install -g @anthropic-ai/claude-code`  
+
+    ### Non-Interactive Mode
+
+    ```bash
+    # Run with prompt, non-interactive (--print / -p)
+    claude -p "your task here"
+    claude --print "your task here"
+
+    # Continue last session
+    claude --continue
+    claude -c
+
+    # Continue specific session
+    claude --resume SESSION_ID
+
+    # With output format
+    claude -p "task" --output-format json
+    claude -p "task" --output-format stream-json
+
+    # Pipe stdin
+    echo "task" | claude -p
+
+    # Skip permission prompts
+    claude --dangerously-skip-permissions -p "task"
+
+    # Set model
+    claude --model claude-opus-4-7 -p "task"
+    claude --model claude-sonnet-4-6 -p "task"
+    ```
+
+    ### Key Flags
+
+    ```
+    claude                           # interactive TUI
+    claude -p "prompt"               # non-interactive print mode
+    claude --continue / -c           # continue last session
+    claude --resume SESSION_ID       # resume specific session
+    claude --model MODEL             # specify model
+    claude --output-format json      # JSON output
+    claude --output-format stream-json  # NDJSON streaming
+    claude --dangerously-skip-permissions  # skip approval prompts
+    claude --no-streaming             # disable streaming
+    ```
+
+    ### API Key
+
+    ```bash
+    export ANTHROPIC_API_KEY="sk-ant-..."
+    ```
+
+    ### Output Format
+
+    | Format | Description |
+    |--------|-------------|
+    | default | Plain text |
+    | `json` | Structured JSON |
+    | `stream-json` | NDJSON, one event per line |
+
+    ---
+
+    ## Summary Table
+
+    | Harness | Package | Binary | Non-interactive | Model Flag | API Key Env | Session Continue | Output Format |
+    |---------|---------|--------|-----------------|------------|-------------|-----------------|---------------|
+    | **Codex** | `@openai/codex` | `codex` | `codex exec "task"` | `-c 'model="gpt-5.5"'` | `OPENAI_API_KEY` | None (ephemeral) | plain text |
+    | **Gemini CLI** | `@google/gemini-cli` | `gemini` | `gemini -p "task"` | `-m gemini-2.5-pro` | `GEMINI_API_KEY` | checkpointing | plain / `--output-format json` / `stream-json` |
+    | **Amp** | `@sourcegraph/amp` | `amp` | `amp -x "task"` | no flag (set per mode in UI) | `AMP_API_KEY` | `amp threads continue` | plain / `--stream-json` |
+    | **Plandex** | (curl install) | `plandex` / `pdx` | `plandex tell "task"` | `--daily/--strong/--cheap` pack flags | `OPENROUTER_API_KEY` | `plandex continue` | plain text |
+    | **Claude Code** | `@anthropic-ai/claude-code` | `claude` | `claude -p "task"` | `--model` | `ANTHROPIC_API_KEY` | `--continue` / `--resume ID` | plain / `json` / `stream-json` |
+
+    ---
+
+    ## Driver Implementation Notes
+
+    ### Codex Driver
+
+    ```typescript
+    class CodexDriver {
+      binary = 'codex'
+
+      async run(task: string, opts: RunOpts): Promise<string> {
+        // Use 'codex exec' for non-interactive
+        // stdin pipe supported: echo task | codex exec
+        // No JSON output mode — parse plain text
+        // Set model via config override: -c 'model="gpt-5.5"'
+        // Set sandbox: codex exec --sandbox workspace-write "task"
+        const args = ['exec', '--sandbox', 'workspace-write']
+        if (opts.ephemeral) args.push('--ephemeral')
+        return spawnAndCapture('codex', args, { stdin: task })
+      }
+    }
+    ```
+
+    ### Gemini Driver
+
+    ```typescript
+    class GeminiDriver {
+      binary = 'gemini'
+
+      async run(task: string, opts: RunOpts): Promise<GeminiOutput> {
+        // -p flag for non-interactive
+        // --output-format stream-json for NDJSON
+        // -m for model selection
+        // GEMINI_API_KEY env
+        const args = ['-p', task, '-m', opts.model ?? 'gemini-2.5-pro']
+        if (opts.streamJson) args.push('--output-format', 'stream-json')
+        return spawnAndCapture('gemini', args, { env: { GEMINI_API_KEY: ... } })
+      }
+    }
+    ```
+
+    ### Amp Driver
+
+    ```typescript
+    class AmpDriver {
+      binary = 'amp'
+
+      async run(task: string, opts: RunOpts): Promise<AmpOutput> {
+        // -x / --execute for non-interactive
+        // --stream-json for NDJSON output
+        // --dangerously-allow-all to skip permission prompts
+        // AMP_API_KEY env
+        const args = ['--execute', task]
+        if (opts.streamJson) args.push('--stream-json')
+        if (opts.allowAll) args.push('--dangerously-allow-all')
+        return spawnAndCapture('amp', args, { env: { AMP_API_KEY: ... } })
+      }
+
+      async continueThread(threadId: string, followUp: string): Promise<string> {
+        return spawnAndCapture('amp', ['threads', 'continue', '--execute', followUp])
+      }
+    }
+    ```
+
+    ### Plandex Driver
+
+    ```typescript
+    class PlandexDriver {
+      binary = 'plandex'
+
+      async run(task: string, opts: RunOpts): Promise<string> {
+        // plandex tell "task" for inline execution
+        // --full for full autonomy
+        // --apply to auto-apply changes
+        // No JSON mode — plain text only
+        const args = ['tell', task, '--full', '--apply']
+        if (opts.file) args.splice(1, 0, '--file', opts.file)
+        return spawnAndCapture('plandex', args, { env: { OPENROUTER_API_KEY: ... } })
+      }
+
+      async continue(): Promise<string> {
+        return spawnAndCapture('plandex', ['continue'])
+      }
+    }
+    ```
+
+    ---
+
+    ## Caveats & Gotchas
+
+    1. **Codex exec** — the non-interactive command is `codex exec`, NOT `codex run`. The Rust CLI is the maintained version; the TypeScript CLI (old `@openai/codex` package before Rust migration) used different flags.
+
+    2. **Amp execute mode** — auto-triggers when stdout is redirected. `amp -x` only uses paid credits, not free tier. When using `--stream-json-input`, Amp waits for stdin EOF before exiting.
+
+    3. **Gemini CLI free tier** — 60 req/min, 1000 req/day with Google OAuth. For scripted/CI use, use API key (`GEMINI_API_KEY`) to get higher limits and avoid OAuth flow.
+
+    4. **Plandex** — Cloud service shut down Oct 2025. Requires self-hosting with Docker. Uses `OPENROUTER_API_KEY` by default. Model selection is via pack flags, not individual model names.
+
+    5. **Claude Code** — `--dangerously-skip-permissions` is required for fully unattended operation. The `--continue` flag resumes the last session, which is critical for multi-turn agent workflows.
+
+    6. **All tools** — Set `cwd` to the project directory before spawning. Most tools use the working directory as project context root. Load your AGENTS.md / GEMINI.md / CLAUDE.md in that directory.
+  """
+}

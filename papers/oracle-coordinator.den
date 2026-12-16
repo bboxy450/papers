@@ -1,0 +1,533 @@
+module papers.`oracle-coordinator`
+
+proposal OracleCoordinator {
+  title  "Oracle coordinator: specialist sub-discussions and one synthesis"
+  status Published on date"2025-12-10"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Split a question into specialist domains, let several models discuss inside each domain, and have one coordinator synthesise across the sub-discussions, trading minutes of runtime for depth and preserved disagreement."
+  claims "Each specialist domain runs its own multi-model dialogue before any synthesis",
+         "The coordinator reads the sub-discussions, not just their conclusions",
+         "A complete run takes 15 to 30 minutes on local hardware; one validated run took 22.6 minutes"
+  evidence "Reported by the source document; not re-verified for this corpus",
+           "The theory is [[conflict-of-thought]]; the service form is [[convergence-pipeline]]",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's architecture note of December 2025"
+  body """
+    # ENSEMBLE Oracle Coordinator V2 - Architecture Documentation
+
+    ## System Overview
+
+    **Purpose:** Multi-Agent Discussion (MAD) framework with Oracle-coordinated specialist sub-discussions for deep financial intelligence extraction.
+
+    **Pattern:** Graph-based fragmentation where specialist domains run internal dialogues (3 models discussing) and Oracle synthesizes across all sub-discussions.
+
+    **Runtime:** 15-30 minutes for complete analysis (validated: 22.6 minutes for crisis-level complexity)
+
+    ---
+
+    ## Architecture Diagram
+
+    ```
+    ┌─────────────────────────────────────────────────────────────┐
+    │                      MAIN TOPIC                             │
+    │              (User Query + Context Data)                    │
+    └──────────────────────┬──────────────────────────────────────┘
+                           ↓
+    ┌─────────────────────────────────────────────────────────────┐
+    │           PHASE 1: ORACLE COORDINATOR                       │
+    │              (mistral-tuned:24b)                            │
+    │                                                             │
+    │  Tasks:                                                     │
+    │  • Analyze topic complexity (simple/moderate/complex/crisis)│
+    │  • Decompose into specialist sub-questions                 │
+    │  • Route to appropriate specialist domains                  │
+    └──────────────────────┬──────────────────────────────────────┘
+                           ↓
+            ┌──────────────┼──────────────┐
+            ↓              ↓              ↓
+    ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+    │ PRICE ORACLE │ │ FLOW         │ │ CONTRADICTION│
+    │ SUB-DISCUSS  │ │ DETECTIVE    │ │ HUNTER       │
+    │              │ │ SUB-DISCUSS  │ │ SUB-DISCUSS  │
+    └──────┬───────┘ └──────┬───────┘ └──────┬───────┘
+           ↓                ↓                ↓
+    ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+    │ INTERNAL     │ │ INTERNAL     │ │ INTERNAL     │
+    │ DIALOGUE     │ │ DIALOGUE     │ │ DIALOGUE     │
+    │              │ │              │ │              │
+    │ Round 1:     │ │ Round 1:     │ │ Round 1:     │
+    │ • qwen       │ │ • qwen       │ │ • qwen       │
+    │ • deepseek   │ │ • deepseek   │ │ • deepseek   │
+    │ • mistral    │ │ • mistral    │ │ • mistral    │
+    │              │ │              │ │              │
+    │ Round 2:     │ │ Round 2:     │ │ Round 2:     │
+    │ • qwen       │ │ • qwen       │ │ • qwen       │
+    │ • deepseek   │ │ • deepseek   │ │ • deepseek   │
+    │ • mistral    │ │ • mistral    │ │ • mistral    │
+    │              │ │              │ │              │
+    │ Focus:       │ │ Focus:       │ │ Focus:       │
+    │ Data         │ │ Capital      │ │ Narrative    │
+    │ Verification │ │ Flows        │ │ vs Reality   │
+    └──────┬───────┘ └──────┬───────┘ └──────┬───────┘
+           ↓                ↓                ↓
+    ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
+    │ CONVERGED    │ │ CONVERGED    │ │ CONVERGED    │
+    │ OUTPUT       │ │ OUTPUT       │ │ OUTPUT       │
+    │ (6 statements│ │ (6 statements│ │ (6 statements│
+    │  total)      │ │  total)      │ │  total)      │
+    └──────┬───────┘ └──────┬───────┘ └──────┬───────┘
+           ↓                ↓                ↓
+           └────────────────┼────────────────┘
+                            ↓
+    ┌─────────────────────────────────────────────────────────────┐
+    │        PHASE 2: ORACLE SYNTHESIS                            │
+    │              (mistral-tuned:24b)                            │
+    │                                                             │
+    │  Inputs:                                                    │
+    │  • All 3 specialist internal dialogues (18 statements)     │
+    │  • Original topic context                                  │
+    │                                                             │
+    │  Tasks:                                                     │
+    │  1. Identify CONNECTIONS between specialist findings       │
+    │  2. Extract CAUSALITY CHAINS (if X + Y → Z triggers)       │
+    │  3. Generate ACTIONABLE POSITIONS (entry/exit, timeframes) │
+    │  4. Cast THE SPELL (linguistic frame before consensus)     │
+    │  5. Identify ASYMMETRY WINDOW (time before repricing)      │
+    └──────────────────────┬──────────────────────────────────────┘
+                           ↓
+    ┌─────────────────────────────────────────────────────────────┐
+    │              UNIFIED ACTIONABLE INTELLIGENCE                │
+    │                                                             │
+    │  Output:                                                    │
+    │  • Synthesis document (2000-4000 chars)                    │
+    │  • Actionable positions with triggers                      │
+    │  • Hidden opportunities identified                         │
+    │  • Causality chains mapped                                 │
+    └─────────────────────────────────────────────────────────────┘
+    ```
+
+    ---
+
+    ## Component Details
+
+    ### 1. Oracle Coordinator (Orchestrator)
+
+    **Model:** `mistral-tuned:24b` (Mistral Small 3.2, 24B params, SWA architecture)
+
+    **Responsibilities:**
+    - **Pre-Discussion:** Analyze complexity, decompose topic, route to specialists
+    - **Post-Discussion:** Synthesize all internal dialogues into unified intelligence
+
+    **Complexity Analysis Algorithm:**
+    ```python
+    complexity_score = 0
+    complexity_score += min(question_count, 3)  # Cap at 3
+    complexity_score += 1 if has_numbers else 0
+    complexity_score += 1 if has_flow_terms else 0
+    complexity_score += 1 if has_narrative_terms else 0
+    complexity_score += 2 if is_urgent else 0
+
+    if is_urgent or complexity_score >= 6:
+        return 'crisis'
+    elif complexity_score >= 4:
+        return 'complex'
+    elif complexity_score >= 2:
+        return 'moderate'
+    else:
+        return 'simple'
+    ```
+
+    **Routing Logic:**
+    - `has_price_claims` → Price Oracle
+    - `has_flow_claims` → Flow Detective
+    - `has_narrative` OR (`has_price_claims` AND `has_flow_claims`) → Contradiction Hunter
+
+    ---
+
+    ### 2. Specialist Sub-Discussions
+
+    Each specialist domain runs a **full ensemble discussion** with 3 models conversing across 2 rounds.
+
+    #### 2.1 Price Oracle (Data Verification Specialist)
+
+    **Focus:** Verify ALL numerical claims with hard data sources
+
+    **Models:** qwen-tuned:v4, deepseek-tuned:7b, mistral-tuned:24b
+
+    **System Prompt Context:** 2026 characters
+    - Protocol: Query DIA Oracle → DefiLlama → Calculate deviation → Flag if >5%
+    - Tools: DIA Oracle API, DefiLlama, CoinGecko
+    - Output Format: CLAIM → VERIFIED DATA → DEVIATION → STATUS
+
+    **Internal Dialogue Structure:**
+    ```
+    Round 1 (Opening Statements):
+      • qwen-tuned:v4 → Initial claim identification
+      • deepseek-tuned:7b → Data verification attempt
+      • mistral-tuned:24b → Cross-reference analysis
+
+    Round 2 (Refinement):
+      • qwen-tuned:v4 → Pattern recognition across claims
+      • deepseek-tuned:7b → Deep CoT reasoning on deviations
+      • mistral-tuned:24b → Final contradiction flagging
+    ```
+
+    **Converged Output:** 6 statements (3 models × 2 rounds)
+
+    ---
+
+    #### 2.2 Flow Detective (On-Chain Flow Analyst)
+
+    **Focus:** Track where money is ACTUALLY moving (not where headlines say)
+
+    **Models:** qwen-tuned:v4, deepseek-tuned:7b, mistral-tuned:24b
+
+    **System Prompt Context:** 2479 characters
+    - Protocol: Identify flow → Verify TVL changes → Classify type → Track pattern
+    - Tools: DefiLlama TVL changes, cross-chain bridge data
+    - Flow Types: ORGANIC | FARMING | WASH | INSTITUTIONAL
+    - Patterns: RETAIL | SMART_MONEY | MIXED
+
+    **Internal Dialogue Structure:**
+    ```
+    Round 1 (Opening Statements):
+      • qwen-tuned:v4 → Flow claim extraction
+      • deepseek-tuned:7b → TVL delta analysis
+      • mistral-tuned:24b → Flow type classification
+
+    Round 2 (Refinement):
+      • qwen-tuned:v4 → Source/destination mapping
+      • deepseek-tuned:7b → Wash trading detection
+      • mistral-tuned:24b → Pattern identification (institutional vs retail)
+    ```
+
+    **Converged Output:** 6 statements (3 models × 2 rounds)
+
+    ---
+
+    #### 2.3 Contradiction Hunter (Narrative Debugger)
+
+    **Focus:** Find where market narratives ≠ on-chain reality
+
+    **Models:** qwen-tuned:v4, deepseek-tuned:7b, mistral-tuned:24b
+
+    **System Prompt Context:** 2649 characters
+    - Protocol: Extract narrative → Reality check → Find gap → Expose hidden info → Decode linguistic tricks
+    - Inputs: Price Oracle data + Flow Detective patterns + market headlines
+    - Linguistic Tricks: Volume vs TVL confusion, "inflow" ambiguity, percentage tricks
+
+    **Internal Dialogue Structure:**
+    ```
+    Round 1 (Opening Statements):
+      • qwen-tuned:v4 → Narrative extraction
+      • deepseek-tuned:7b → Price/flow data cross-check
+      • mistral-tuned:24b → Gap identification
+
+    Round 2 (Refinement):
+      • qwen-tuned:v4 → Hidden info discovery
+      • deepseek-tuned:7b → Mechanism deconstruction
+      • mistral-tuned:24b → Linguistic trick decoding
+    ```
+
+    **Converged Output:** 6 statements (3 models × 2 rounds)
+
+    ---
+
+    ### 3. Oracle Synthesis Layer
+
+    **Model:** `mistral-tuned:24b`
+
+    **Inputs:**
+    - 18 total statements (6 from each specialist sub-discussion)
+    - Original topic
+    - Context data
+
+    **Synthesis Protocol:**
+    1. **Connection Identification:** Link findings across specialists
+       - Example: Price Oracle contradiction + Flow Detective pattern = hidden opportunity
+    2. **Causality Chain Extraction:** Map if-then triggers
+       - Example: If TVL stalls + narrative persists → short position trigger
+    3. **Actionable Position Generation:**
+       - Entry conditions
+       - Exit targets
+       - Timeframe (6-12hr, 24-48hr, 1-2 weeks)
+       - Risk/invalidation criteria
+    4. **Spell Casting:** Linguistic frame to name pattern before consensus
+       - Example: "TVL vs Volume Trap"
+    5. **Asymmetry Window:** Time before market reprices opportunity
+
+    **Output:** 2000-4000 character synthesis document with structured intelligence
+
+    ---
+
+    ## Data Flow
+
+    ### Input
+    ```json
+    {
+      "topic": "Analysis question or market claim",
+      "context": {
+        "date": "YYYY-MM-DD",
+        "source": "Data source names",
+        "known_data": {
+          "price_data": {...},
+          "tvl_data": {...},
+          "other_metrics": {...}
+        }
+      }
+    }
+    ```
+
+    ### Internal (Specialist Sub-Discussion Output)
+    ```json
+    {
+      "role": "price_oracle | flow_detective | contradiction_hunter",
+      "role_name": "Human-readable role name",
+      "internal_dialogue": [
+        {
+          "round": 1,
+          "model": "qwen-tuned:v4",
+          "content": "Statement text..."
+        },
+        {...}
+      ],
+      "statement_count": 6,
+      "timestamp": "ISO 8601"
+    }
+    ```
+
+    ### Output
+    ```json
+    {
+      "topic": "Original topic",
+      "context": {...},
+      "complexity": "simple | moderate | complex | crisis",
+      "role_assignments": {
+        "price_oracle": "deepseek-tuned:7b",
+        "flow_detective": "qwen-tuned:v4",
+        "contradiction_hunter": "mistral-tuned:24b",
+        "oracle_coordinator": "mistral-tuned:24b"
+      },
+      "specialist_outputs": {
+        "price_oracle": {...},
+        "flow_detective": {...},
+        "contradiction_hunter": {...}
+      },
+      "synthesis": {
+        "success": true,
+        "synthesis": "Full synthesis text...",
+        "timestamp": "ISO 8601"
+      },
+      "timestamp": "ISO 8601",
+      "elapsed_seconds": 1356.86
+    }
+    ```
+
+    ---
+
+    ## Model Specifications
+
+    ### qwen-tuned:v4
+    - **Base:** Qwen2.5-coder:7b
+    - **Architecture:** Dense, systematic pattern recognition
+    - **Champion:** 90.5% avg win rate
+    - **Strengths:** Code reasoning, structured analysis
+    - **Role Usage:** All specialists (internal dialogue participant)
+
+    ### deepseek-tuned:7b
+    - **Base:** DeepSeek R1:7b
+    - **Architecture:** Chain-of-Thought (CoT) reasoning
+    - **Performance:** 70.75% avg
+    - **Strengths:** Deep reasoning, multi-step verification
+    - **Role Usage:** All specialists (internal dialogue participant)
+
+    ### mistral-tuned:24b
+    - **Base:** Mistral Small 3.2:24b
+    - **Architecture:** Sliding Window Attention (SWA)
+    - **Performance:** Max diversity architecture
+    - **Strengths:** Synthesis, connections across domains
+    - **Role Usage:** All specialists (internal dialogue participant) + Oracle Coordinator
+
+    ---
+
+    ## Performance Characteristics
+
+    ### Time Budget
+    - **Oracle Pre-Processing:** 30-60 seconds
+    - **Specialist Sub-Discussions:** 10-15 minutes each (run in parallel)
+      - 3 parallel discussions = ~10-15 min total (not sum)
+    - **Oracle Synthesis:** 2-3 minutes
+    - **Total Runtime:** 15-30 minutes (validated: 22.6 min for crisis complexity)
+
+    ### Quality Metrics
+    - **Depth:** Each specialist gets full ensemble intelligence (3 models × 2 rounds = 6 perspectives)
+    - **Focus:** Narrow specialist domains prevent topic drift
+    - **Coverage:** 18 total statements across 3 domains
+    - **Synthesis:** Emergent intelligence from cross-domain connections
+
+    ### Scalability
+    - **Simple topics:** 1-2 specialists (10-15 min)
+    - **Complex topics:** All 3 specialists (20-25 min)
+    - **Crisis topics:** All 3 specialists + extended synthesis (25-30 min)
+
+    ---
+
+    ## Implementation Files
+
+    ### Core Files
+    ```
+    ensemble-oracle-coordinator.py       # Main orchestration engine (449 lines)
+    oracle-role-prompts.py            # Specialist role definitions (374 lines)
+    ensemble-ensemble-subagent.py        # Internal dialogue engine (existing)
+    ```
+
+    ### Configuration
+    ```python
+    available_models = [
+        'qwen-tuned:v4',
+        'deepseek-tuned:7b',
+        'mistral-tuned:24b'
+    ]
+
+    specialist_rounds = 2  # Internal dialogue rounds per specialist
+    synthesis_timeout = 600  # Oracle synthesis timeout (seconds)
+    ```
+
+    ### Logging
+    ```
+    ensemble-logs/oracle-discussions/    # Oracle discussion outputs
+    ensemble-logs/discussions/            # Individual sub-discussion logs
+    ```
+
+    ---
+
+    ## Usage Example
+
+    ### Standalone Test
+    ```python
+    from ensemble_oracle_coordinator import ensembleOracleCoordinator
+
+    coordinator = ensembleOracleCoordinator()
+
+    topic = '''Analyze Sui Network claims:
+    - "$2.4B 24hr inflow"
+    - Price: $1.58-$1.62
+    - Developer activity +219% YoY
+
+    Questions:
+    1. Is inflow claim accurate?
+    2. Where is capital flowing?
+    3. Narrative vs reality gap?
+    '''
+
+    context = {
+        'date': '2025-12-08',
+        'known_data': {
+            'SUI_price_DIA': 1.58,
+            'SUI_TVL_DefiLlama': 2.11e9
+        }
+    }
+
+    result = coordinator.run_oracle_discussion(topic, context)
+
+    print(f"Complexity: {result['complexity']}")
+    print(f"Specialists: {len(result['specialist_outputs'])}")
+    print(f"Synthesis: {result['synthesis']['synthesis']}")
+    ```
+
+    ### Production Integration
+    ```python
+    # In production-pipeline.py
+    coordinator = ensembleOracleCoordinator()
+    result = coordinator.run_oracle_discussion(discussion_topic, ensemble_context)
+
+    # Access specialist internal dialogues
+    for role, output in result['specialist_outputs'].items():
+        print(f"\n{output['role_name']}:")
+        for statement in output['internal_dialogue']:
+            print(f"  [{statement['round']}] {statement['model']}: {statement['content'][:200]}")
+
+    # Access synthesis
+    print(f"\nSynthesis:\n{result['synthesis']['synthesis']}")
+    ```
+
+    ---
+
+    ## Design Principles
+
+    ### 1. Fragmentation > Centralization
+    - Break complex topics into specialist domains
+    - Each domain runs independent internal dialogue
+    - Prevents topic drift and ensures depth
+
+    ### 2. Internal Dialogue > Single Outputs
+    - Multiple models discussing within each domain = human-like reasoning
+    - 2 rounds of 3 models = 6 perspectives per domain
+    - Converged outputs represent consensus within domain
+
+    ### 3. Synthesis > Aggregation
+    - Oracle doesn't aggregate (combine outputs mechanically)
+    - Oracle synthesizes (finds connections, causality, emergent patterns)
+    - Mistral-24b identifies insights specialists can't see alone
+
+    ### 4. Focus > Coverage
+    - Each specialist has ONE clear job
+    - System prompts enforce narrow focus
+    - Quality over quantity (6 focused statements > 15 redundant statements)
+
+    ### 5. Actionable > Analytical
+    - Output must include positions, triggers, timeframes
+    - Not just "what happened" but "what to do about it"
+    - Spell casting: name pattern before consensus recognizes it
+
+    ---
+
+    ## the project Context
+
+    ### Core Concepts (Injected into all specialists)
+
+    **Pipes & Highways:**
+    - Money flows through mechanisms (pipes)
+    - Opportunities = finding untapped pipes while crowd watches known highways
+
+    **Spellcasting:**
+    - Linguistic frames that name patterns before consensus recognizes them
+    - Act on asymmetry window before it closes
+
+    **Intelligence > Knowledge:**
+    - Real-time pattern detection over static facts
+    - Let data shape analysis, not preset categories
+
+    **Narrative vs Reality:**
+    - Markets trade on stories
+    - Find where story ≠ reality = alpha extraction point
+
+    ---
+
+    ## Status
+
+    **Version:** 2.0 (Internal Dialogue Pattern)
+    **Status:** Production-ready, tested with real market data
+    **Validation:** 22.6 min runtime, crisis complexity, 3 specialists, successful synthesis
+    **Next:** Integration into full production pipeline with DIA Oracle + DefiLlama verification layers
+
+    ---
+
+    ## Comparison: V1 vs V2
+
+    ### V1 (Single Model per Specialist)
+    - Each specialist = 1 model query
+    - Fast (172 seconds)
+    - Shallow (single perspective per domain)
+    - No internal dialogue
+
+    ### V2 (MAD Sub-Discussions)
+    - Each specialist = 3 models × 2 rounds
+    - Slower (22.6 minutes)
+    - Deep (6 perspectives per domain, 18 total)
+    - Full internal dialogue with convergence
+
+    **Decision:** V2 chosen for depth and quality over speed.
+  """
+}

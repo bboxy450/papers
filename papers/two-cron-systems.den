@@ -1,0 +1,189 @@
+module papers.`two-cron-systems`
+
+proposal TwoCronSystems {
+  title  "Deleted schedules that came back: two independent cron systems"
+  status Published on date"2026-04-01"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Scheduled jobs deleted through the tool kept returning because two components each owned a scheduler with its own store, and the delete tool reached only one of them."
+  claims "One scheduler kept jobs in a file on disk and reloaded them at start; the other kept jobs in a key-value store",
+         "The management tool wrote to one store only, so the two diverged silently",
+         "The fix is one owner for schedules, not a sync between two"
+  evidence "Observed by the author from source and machine state",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's investigation of April 2026"
+  body """
+    # Cron Bug Investigation — Root Cause + Fix
+
+    **Date:** 2026-04-01
+    **Symptom:** Crons deleted via MCP (`delete_cron`) keep reappearing and firing after service restart.
+
+    ---
+
+    ## TL;DR
+
+    **There are two completely independent cron systems running simultaneously.** Deleting from one doesn't affect the other. MCP tools only target job-runner's Redis store. chat-bridge has its own disk-based store. They diverge silently.
+
+    ---
+
+    ## System Map
+
+    ### System 1 — chat-bridge CronManager
+
+    - **Code:** `chat-bridge/src/cron.ts` — `CronManager` class
+    - **Storage:** `<cwd>/.chat-bridge/crons.json` (disk file)
+    - **Load on startup:** `CronManager.load()` called in constructor → reads `crons.json`, starts all intervals in memory
+    - **Create:** `/cron every 1h <prompt>` Telegram command → `add()` → persists to disk
+    - **Delete:** `/cron remove <id>` Telegram command → `remove()` → persists to disk
+    - **Fire:** `setInterval` per job, fires directly into `runCronTask()` which starts a Claude session in chat-bridge
+    - **ID format:** `${Date.now()}-${random}` e.g. `<job-id>`
+    - **Redis involvement:** NONE — this is 100% disk-only
+
+    ### System 2 — job-runner CronEngine
+
+    - **Code:** `job-runner/src/cron.ts` — `CronEngine` class
+    - **Storage:** Redis key `ar:crons:<namespace>` (e.g. `ar:crons:the project`)
+    - **Load on startup:** `start()` → `migrate()` then 60s tick loop
+    - **Create:** MCP tool `create_cron` → `addCron()` → writes to Redis
+    - **Delete:** MCP tool `delete_cron` → `deleteCron()` → writes to Redis
+    - **Fire:** `setTimeout` tick every 60s, checks `now - lastFiredAt >= intervalMs`, spawns job-runner job
+    - **ID format:** UUID v4 e.g. `6994a774-614d-4445-8a85-8593b8a51ad9`
+    - **Disk involvement:** Only for one-time migration from `crons.json`
+
+    ### System 3 — dashboard
+
+    - **Code:** `dashboard/server.js`
+    - **Storage:** Same Redis key `ar:crons:<namespace>`
+    - **Reads/writes:** REST endpoints `/crons` GET/POST/DELETE/PATCH — all go to Redis
+    - **NOT an independent system** — it's just a frontend for job-runner's Redis store. No independent timer.
+
+    ---
+
+    ## Root Cause
+
+    ### Primary Bug: Two Live Cron Systems, Zero Shared State
+
+    ```
+    Telegram /cron command → chat-bridge CronManager → .chat-bridge/crons.json + memory intervals
+    MCP delete_cron       → job-runner CronEngine → Redis ar:crons:the project
+    ```
+
+    These two systems never communicate. A cron created via `/cron` in Telegram exists **only** in chat-bridge memory and `crons.json`. A cron created or deleted via MCP tools exists **only** in Redis.
+
+    **Resurrection scenario (pre-migration state):**
+    1. User creates cron via `/cron every 1h ...` → stored in `crons.json`, fires in chat-bridge
+    2. User tries `delete_cron` via MCP → Redis has no matching ID, nothing deleted
+    3. chat-bridge keeps firing the job — appears "resurrected" because it never left
+
+    **Resurrection scenario (post-migration, sentinel gone):**
+    1. User creates cron via MCP → stored in Redis with UUID
+    2. User deletes cron via MCP → removed from Redis ✓
+    3. job-runner restarts; `.chat-bridge/crons.json.migrated` sentinel missing (new deploy, wiped state)
+    4. Migration re-runs, re-imports all crons from `crons.json` (which still has the old format IDs)
+    5. Deleted crons "come back" in Redis under old timestamp-format IDs
+
+    ### Secondary Bug: Duplicate Crons After Migration
+
+    The migration ran March 29, 2026 (confirmed by `.chat-bridge/crons.json.migrated` timestamp). It imported 5 old chat-bridge format crons into Redis. Then new crons were created via MCP with UUIDs.
+
+    **Current duplicate state in Redis:**
+
+    | ID | Schedule | Prompt |
+    |----|----------|--------|
+    | `6994a774-...` (UUID) | every 1h | check email + IMAP MCP |
+    | `<job-id>` | every 1h | **same prompt** |
+
+    These are the same job running twice, firing every hour. The `<job-id>` is a migrated ghost of a cron that was thought to be deleted.
+
+    ---
+
+    ## Current Machine State
+
+    ```
+    .chat-bridge/crons.json         → [] (empty — chat-bridge has no active jobs in memory on next restart)
+    .chat-bridge/crons.json.migrated → exists (migration won't re-run automatically)
+    Redis ar:crons:the project → 7 crons total:
+      2 UUID-format (new, MCP-created)
+      5 timestamp-format (migrated from chat-bridge, old)
+    ```
+
+    **Running chat-bridge instances:**
+    - PID 21719 — the project chat-bridge, started ~12:25AM. Loaded empty `crons.json` → no CronManager jobs active in memory.
+    - PID 54340 — simorgh chat-bridge (different namespace, unaffected)
+
+    **Current situation:** The 7 Redis crons are being fired by job-runner CronEngine only. chat-bridge's CronManager is dormant (empty disk file). System is in a "stable but cluttered" state with 2 duplicate email-check crons.
+
+    ---
+
+    ## The Fix
+
+    ### Option A — Remove chat-bridge CronManager (recommended)
+
+    chat-bridge's `/cron` Telegram command was the original cron system before job-runner existed. Now that job-runner owns crons via MCP + Redis, the chat-bridge CronManager is redundant and actively harmful.
+
+    **Changes to chat-bridge:**
+    1. Remove `src/cron.ts` entirely
+    2. Remove `CronManager` import and instantiation from `src/bot.ts`
+    3. Remove `/cron` command handling from `bot.ts` (the `handleCron` method)
+    4. Remove `{ command: "cron", ... }` from `BOT_COMMANDS`
+
+    After this change: all cron management goes through MCP (`create_cron`, `delete_cron`, `list_crons`, `update_cron`). job-runner CronEngine is the single source of truth.
+
+    **Cleanup migration code in job-runner:**
+    The `migrate()` method in `job-runner/src/cron.ts` can be removed once chat-bridge's CronManager is gone. There will be no more `.chat-bridge/crons.json` to migrate from.
+
+    ### Option B — Unify via Redis (lighter touch)
+
+    If keeping the `/cron` Telegram command is desired, rewrite chat-bridge's `CronManager` to read/write Redis (`ar:crons:<namespace>`) instead of disk. Same format as job-runner.
+
+    Pros: Telegram `/cron` commands still work
+    Cons: chat-bridge needs to know namespace, and chat-bridge still runs its own in-memory timers (duplicate firing risk if job-runner also runs)
+
+    **Verdict:** Option A is cleaner. MCP tools + dashboard already provide full cron CRUD. The Telegram `/cron` command was a legacy shortcut.
+
+    ---
+
+    ## Immediate Cleanup (no code change required)
+
+    Delete the duplicate email-check cron from Redis right now:
+
+    ```bash
+    redis-cli get "ar:crons:the project" | python3 -c "
+    import json, sys
+    crons = json.load(sys.stdin)
+    # Remove old migrated email cron (duplicate of UUID version)
+    before = len(crons)
+    crons = [c for c in crons if c['id'] != '<job-id>']
+    print(f'Removed {before - len(crons)} duplicate(s). Remaining: {len(crons)}')
+    print(json.dumps(crons))
+    " | tail -1 | redis-cli -x set "ar:crons:the project"
+    ```
+
+    Or use MCP `delete_cron` with id `<job-id>`.
+
+    ---
+
+    ## Which Repo Has the Bug
+
+    **Both repos have it**, but chat-bridge is the root cause:
+
+    | Repo | Issue |
+    |------|-------|
+    | `chat-bridge` | CronManager runs independently alongside job-runner's system — should be removed |
+    | `job-runner` | Migration re-runs if sentinel is lost — adds robustness concern |
+
+    **Primary fix target:** `chat-bridge` — remove `src/cron.ts` and all `/cron` command handling.
+
+    ---
+
+    ## Disk vs Redis Sync Status
+
+    | Store | State |
+    |-------|-------|
+    | `.chat-bridge/crons.json` | `[]` — empty, no disk crons |
+    | `.chat-bridge/crons.json.migrated` | exists — migration won't repeat |
+    | Redis `ar:crons:the project` | 7 crons (5 migrated old + 2 new UUID) |
+
+    **They are NOT in sync by design** — these are two separate systems. With `crons.json` now empty, future chat-bridge restarts won't load any disk crons. The systems have naturally diverged to single-source-of-truth (Redis).
+  """
+}

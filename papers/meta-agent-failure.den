@@ -1,0 +1,132 @@
+module papers.`meta-agent-failure`
+
+proposal MetaAgentFailure {
+  title  "A meta agent that started and never received its message: a root cause analysis"
+  status Published on date"2026-06-11"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "A long-lived agent can report started and then sit silent forever when the step that delivers its first message has no log, no status write and no timeout; missing evidence was the first finding."
+  claims "Start was logged and credential injection was logged; message delivery never was",
+         "The status key the dashboard read was never written, so the failure showed as nothing instead of as an error",
+         "A stale running status survived restart because nothing reconciled recorded state against live processes"
+  evidence "Observed by the author from logs and store state on the day of the failure",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's incident analysis of June 2026"
+  body """
+    # example-namespace Meta Agent Failure — Root Cause Analysis
+
+    **Date:** 2026-06-11  
+    **Agent started:** 21:31:21  
+    **mcp-inject:done:** 21:45:53  
+    **meta-agent:message-done:** never logged  
+    **Redis status key:** empty (`ar:meta-agent:status:example-namespace` does not exist)
+
+    ---
+
+    ## Evidence Summary
+
+    From logs and Redis state:
+
+    1. `start_meta_agent` was called at 21:31:19 with `namespace: "example-namespace"`
+    2. `meta-agent:started` logged at 21:31:21 — workspace cloned, state saved to `ar:meta:example-namespace`
+    3. `mcp-inject:done` fired at 21:45:53 — `.mcp.json` written with valid token
+    4. **No `meta-agent:message-spawned` log** — no message was ever delivered
+    5. **No `meta-agent:message-done` log** — claude was never spawned for this namespace
+    6. `list_meta_agents` returns status "running" (from `ar:meta:example-namespace` Redis key which has `status:"running"` leftover from a prior `lastMessageAt` write)
+    7. `ar:meta-agent:status:example-namespace` does NOT exist in Redis
+
+    ---
+
+    ## 5 Root Causes
+
+    ### 1. (THE ACTUAL ROOT CAUSE) `startMetaAgent` never writes `ar:meta-agent:status:{namespace}` to Redis
+
+    **File:** `job-runner/src/meta-agent.ts`  
+    **Lines:** 148–178
+
+    `startMetaAgent` correctly calls `this.liveStatus.set(namespace, {...})` to populate the in-memory map, but never calls `this.writeLiveStatus(namespace)`. The `writeLiveStatus` method is what writes `ar:meta-agent:status:{namespace}` to Redis. 
+
+    Since the meta-agent was only started (not messaged), `writeLiveStatus` was never triggered. The status key never got set. Any consumer that polls `ar:meta-agent:status:{namespace}` (dashboard, `list_meta_agents` enrichment) sees nothing.
+
+    **Impact:** After a job-runner restart, the `liveStatus` in-memory map is empty — even for agents that were messaged before. Any namespace that hasn't received a message since the last restart has no Redis status key.
+
+    ---
+
+    ### 2. `liveStatus` is purely in-memory — lost on every job-runner restart
+
+    **File:** `job-runner/src/meta-agent.ts`  
+    **Line 53:** `private liveStatus = new Map<string, LiveStatus>();`
+
+    The `liveStatus` map is a process-local data structure. On every restart of job-runner (which happens frequently — launchd KeepAlive), the map is empty. `getState` reads from Redis (`ar:meta:example-namespace`) and merges in-memory `liveStatus`, but if `liveStatus` has no entry, all live fields (`turnCount`, `isTyping`, `lastMessage`, `lastActivity`) come back as undefined. 
+
+    This explains why `list_meta_agents` shows `turnCount: undefined` for `example-namespace` — the server restarted and never re-hydrated `liveStatus` from Redis for this namespace.
+
+    ---
+
+    ### 3. The `ar:meta:example-namespace` key has `status: "running"` stale value
+
+    **Redis key:** `ar:meta:example-namespace`  
+    **Current value:** `{"status":"running","lastMessageAt":"2026-06-11T21:45:53.395Z",...}`
+
+    The `status` field is set to `"running"` during `messageMetaAgent` and reset to `"idle"` only when the process closes via `updateStatus`. But if `messageMetaAgent` was never fully called (or process was killed without clean close), the state stays "running" forever. 
+
+    Looking at the timeline: `lastMessageAt: 21:45:53` matches `mcp-inject:done` at 21:45:53 — that's the timestamp of the MCP inject, not an actual message delivery. The state was written with `"running"` before any subprocess was spawned and then the process was likely restarted before `meta-agent:message-done` fired.
+
+    ---
+
+    ### 4. `injectMcpConfig` is called inside `messageMetaAgent` — not `startMetaAgent`
+
+    **File:** `job-runner/src/meta-agent.ts`  
+    **Line 211:** `injectMcpConfig(cwd, namespace);`
+
+    MCP injection only happens when a message is actually delivered, not when the agent is first started. The 14-minute gap between `meta-agent:started` (21:31:21) and `mcp-inject:done` (21:45:53) shows that `injectMcpConfig` was called from some other code path — either a manual `message_meta_agent` call or a different trigger. 
+
+    If the first message attempt happened but the claude subprocess failed silently (no token, bad args), the state would still show `lastMessageAt` and `status: "running"` with no matching `message-done`.
+
+    ---
+
+    ### 5. No `message_meta_agent` was ever sent — the meta-agent was started but left idle
+
+    **Timeline gap:** 21:31:21 (started) → 21:45:53 (inject) → nothing
+
+    Looking at the full log sequence: job-runner was restarted at 21:31:13. The the project cron (every 30m) was running throughout. The `start_meta_agent` call at 21:31:19 registered the namespace but no subsequent `message_meta_agent` was dispatched in the logs. The 21:45:53 `mcp-inject:done` is 14 minutes later — consistent with an unrelated call pattern.
+
+    The meta-agent exists in `META_AGENTS_INDEX` and has persisted state, but without an initial message it has no `status` key and its `status` field in the main state key is stale "running" from before a restart.
+
+    ---
+
+    ## The Actual Root Cause (Fix Target)
+
+    **Root Cause #1 is the fix.** The others are contributing conditions but #1 is the direct cause of the missing status key.
+
+    `startMetaAgent` sets `liveStatus` in memory but does NOT call `writeLiveStatus`, so `ar:meta-agent:status:{namespace}` is never written until the first message is processed.
+
+    ---
+
+    ## Fix
+
+    **File:** `job-runner/src/meta-agent.ts`  
+    **In:** `startMetaAgent` method, after `this.liveStatus.set(...)`  
+    **Add:** `await this.writeLiveStatus(namespace);`
+
+    This ensures the status key is written to Redis immediately when a meta-agent is registered, so it's visible to all consumers without waiting for the first message.
+
+    The secondary fix: in `listMetaAgents`, when reading state for a namespace, check if `liveStatus` is missing from memory (restart scenario) and attempt to re-hydrate from the Redis status key, or at minimum don't return `status: "running"` for agents with no active process.
+
+    ---
+
+    ## Secondary Fix: Stale "running" Status on Restart
+
+    In `getState`, when no active process exists in `activeProcesses` but the persisted state says `status: "running"`, the status should be corrected to `"idle"` to prevent phantom "running" entries after a restart.
+
+    **Current behavior (line 424–428):**
+    ```typescript
+    const proc = this.activeProcesses.get(namespace);
+    if (proc && !proc.killed) {
+      state.status = "running";
+      state.pid = proc.pid;
+    }
+    ```
+    If `proc` is absent (post-restart) but `state.status === "running"`, it stays "running" in returned state. Fix: add an `else` branch to set `status = "idle"` and `pid = undefined` when no process is tracked.
+  """
+}

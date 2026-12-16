@@ -1,0 +1,341 @@
+module papers.`paperclip-gap-analysis`
+
+proposal PaperclipGapAnalysis {
+  title  "A company operating system versus a job runner: what a small agent spawner should take from Paperclip"
+  status Published on date"2026-04-01"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Paperclip and a 659-line agent job runner differ in operating model, not feature count, so the small tool should cherry-pick cost tracking, token rotation and an adapter interface and skip the organisational machinery."
+  claims "Paperclip assumes a structured organisation of agents; the job runner assumes isolated tasks",
+         "The highest-value gaps are cost tracking and aggregation, multi-token load balancing and a driver interface for other harnesses",
+         "Org charts, governance and approval flows are deliberately skipped: they solve a problem the small tool does not have"
+  evidence "Reported by the source document; not re-verified for this corpus",
+           "Line counts and feature lists are from a reading in spring 2026 and will drift",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's analysis; Paperclip is a third-party project"
+  body """
+    # Paperclip vs job-runner: Deep Gap Analysis & Improvement Roadmap
+
+    ## Executive Summary
+
+    **Paperclip** is a full-stack autonomous company operating system with organizational structure, governance, task management, cost tracking, and multi-adapter support. **job-runner** is a lightweight MCP tool that spawns Claude Code processes in cloned repos and tracks job state. They operate at vastly different scales:
+
+    - **Paperclip:** Enterprise control plane for managing AI workforces as full companies
+    - **job-runner:** Tactical job runner for spinning up isolated Claude instances
+
+    The gap is not about missing features but about *operating model*. Paperclip assumes structured organizations; job-runner assumes isolated, one-off tasks. This analysis identifies what job-runner *could* cherry-pick without losing simplicity, and what Paperclip over-engineers for job-runner's use case.
+
+    ---
+
+    ## 1. What Paperclip Has That job-runner Lacks
+
+    ### 1.1 Organizational Primitives
+
+    | Feature | Paperclip | job-runner | Complexity | Value for job-runner |
+    |---------|-----------|----------|------------|-------------------|
+    | **Company entity** | Full CRUD, multi-company | None | High | Low (single namespace sufficient) |
+    | **Agent registry** | Complete employee records, org charts, roles | None | High | Medium (named agent profiles) |
+    | **Task hierarchy** | Issues with parent/child, projects, goals | None | High | Low (jobs are flat) |
+    | **Org chart visualization** | React UI, delegation chains | None | High | Low |
+
+    ### 1.2 Heartbeat Protocol
+
+    **Paperclip's heartbeat:**
+    ```
+    Step 1: GET /api/agents/me (identity)
+    Step 2: GET /api/issues?assigneeAgentId=me (fetch inbox)
+    Step 3: Pick work (respect priority, blocked status)
+    Step 4: POST /api/issues/{id}/checkout (atomic, 409 on conflict)
+    Step 5: Do work
+    Step 6: PATCH /api/issues/{id} (update status)
+    Step 7: POST /api/issues (create subtasks if delegating)
+    ```
+
+    **job-runner:** Fire and forget. No callbacks, no checkout, no control plane.
+
+    ### 1.3 Session Persistence
+
+    **Paperclip:**
+    ```typescript
+    interface AgentTaskSession {
+      taskKey: string;
+      sessionParamsJson: Record<string, unknown> | null;
+      sessionDisplayId: string | null;
+      lastRunId: string | null;
+    }
+    ```
+    Cross-heartbeat continuity. Agents resume where they left off.
+
+    **job-runner:** Stateless. Fresh clone, fresh session per job.
+
+    ### 1.4 Cost Tracking
+
+    **Paperclip:** Per-agent, per-company budgets. Agent auto-paused at 100% budget. Auditable `cost_events` table.
+
+    **job-runner:** Passes `--max-budget-usd` to Claude CLI but doesn't track, aggregate, or report actual spend.
+
+    ### 1.5 Adapter Ecosystem
+
+    **Paperclip adapters:**
+    - `claude_local` (Claude Code CLI)
+    - `codex_local` (OpenAI Codex)
+    - `cursor` (Cursor editor)
+    - `opencode_local` (OpenCode)
+    - `openclaw_gateway` (OpenClaw)
+    - `process` (shell process)
+    - `http` (HTTP webhook)
+
+    **job-runner:** Claude Code CLI only. Hardcoded.
+
+    ---
+
+    ## 2. Architectural Differences
+
+    ### 2.1 Request Flow
+
+    **Paperclip (push model):**
+    ```
+    Heartbeat trigger → Server calls adapter.execute() →
+    Claude wakes up → Calls Paperclip API to fetch work →
+    Does work → Reports back via API → Server records run
+    ```
+
+    **job-runner (pull model):**
+    ```
+    Caller invokes spawn_agent MCP tool →
+    job-runner clones repo + spawns Claude →
+    Claude runs autonomously (no callbacks) →
+    Caller polls get_job_output/status
+    ```
+
+    ### 2.2 State Model Comparison
+
+    | Aspect | Paperclip | job-runner |
+    |--------|-----------|----------|
+    | **Storage** | PostgreSQL + S3 logs | JSON file + text logs |
+    | **Lifetime** | Permanent (audit trail) | Temporary (10min cleanup) |
+    | **Queryable** | SQL + API | Linear scan of JSON |
+    | **Cost tracking** | Aggregated per agent/company | Not tracked |
+    | **Session resumption** | Yes, via session codec | No |
+    | **Multi-instance** | Yes | Single-process only |
+
+    ### 2.3 Concurrency
+
+    **Paperclip:** Per-agent serialization, wakeup coalescing, configurable `HEARTBEAT_MAX_CONCURRENT_RUNS`.
+
+    **job-runner:** No locking. Unlimited parallel spawns. No duplicate detection.
+
+    ---
+
+    ## 3. Top 10 Improvements for job-runner
+
+    ### #1 — Session Persistence (Impact: High | Effort: Medium)
+
+    Enable Claude session ID carry-over across spawns for multi-step workflows.
+
+    ```typescript
+    spawn_agent(repo, "Step 1: do X") → { jobId, sessionId: "sess-abc" }
+    spawn_agent(repo, "Step 2: do Y", { sessionId: "sess-abc" }) → continues previous context
+    ```
+
+    **Code change:** `claude.js` args → `--continue --session-id {sessionId}`, extract from output JSON.
+
+    ---
+
+    ### #2 — Cost Tracking (Impact: High | Effort: Medium)
+
+    Parse `"type": "result"` → `usage` from Claude JSON output. Track per-job.
+
+    ```typescript
+    job.usage = { inputTokens: 5000, outputTokens: 1200 };
+    job.costCents = Math.round(5000 * 0.003 + 1200 * 0.015); // Sonnet pricing
+    ```
+
+    Expose in `get_job_status`. Add aggregate `cost_summary()` MCP tool.
+
+    ---
+
+    ### #3 — Named Job Profiles (Impact: Medium | Effort: Low)
+
+    ```typescript
+    create_profile("my-app", { repoUrl, taskTemplate, defaultBudgetUsd })
+    spawn_from_profile("my-app", { issueNumber: 42 })
+    // Stored in ~/.job-runner/profiles.json
+    ```
+
+    ---
+
+    ### #4 — Output Filtering (Impact: Medium | Effort: Low)
+
+    ```typescript
+    get_job_output(job_id, { filter: "errors" | "summary" | "all" })
+    // "errors" → lines containing ERROR/FAILED
+    // "summary" → first + last 5 lines
+    ```
+
+    ---
+
+    ### #5 — Workspace Caching (Impact: Medium | Effort: Medium)
+
+    Cache clones in `~/.job-runner/workspaces/{repoHash}/{branch}/`. Git fetch + reset instead of re-clone for repeated work on same repo.
+
+    ---
+
+    ### #6 — Graceful Cancellation (Impact: Medium | Effort: Low)
+
+    ```typescript
+    cancel_job(job_id, { graceful: true })
+    // Sends SIGTERM + waits 5sec vs immediate SIGKILL
+    ```
+
+    ---
+
+    ### #7 — Multi-Token Load Balancing (Impact: Medium | Effort: Low)
+
+    ```typescript
+    CLAUDE_CODE_TOKENS="token1,token2,token3"
+    // Round-robin across tokens. Rate limit resilience.
+    ```
+
+    ---
+
+    ### #8 — Adapter Interface (Impact: High | Effort: Medium)
+
+    ```typescript
+    interface Adapter {
+      type: "claude" | "codex" | "cursor";
+      execute(context: { cwd, task, token }): EventEmitter;
+    }
+    // Enables: codex, cursor, openai adapters as plugins
+    ```
+
+    ---
+
+    ### #9 — Structured Log Format (Impact: Medium | Effort: Low)
+
+    ```typescript
+    job.events = [
+      { type: "tool_use", tool_name: "bash", timestamp },
+      { type: "result", text: "...", usage: { inputTokens, outputTokens } },
+    ]
+    // Queryable events instead of raw strings
+    ```
+
+    ---
+
+    ### #10 — Schedule-Based Spawn (Impact: Medium | Effort: Medium)
+
+    ```typescript
+    create_schedule("repo-check", "0 * * * *", taskTemplate)
+    // Daemon loop: triggers spawn_agent on cron schedule
+    ```
+
+    ---
+
+    ## 4. Features to Cherry-Pick
+
+    ### 4.1 Adapter Interface Pattern
+    Refactor `runClaude()` into pluggable adapter. ~50 lines of boilerplate enables multi-runtime support.
+
+    ### 4.2 Session Codec
+    Structured serialize/deserialize for session state per adapter. Enables cross-job continuity.
+
+    ### 4.3 Checkout Pattern
+    Atomic task claiming (lock on repo) prevents duplicate work when multiple callers are active.
+
+    ### 4.4 Cost Reporting
+    Paperclip's cost codec: extract tokens + calculate cost from model output. Reuse the math.
+
+    ---
+
+    ## 5. Features to Skip
+
+    | Feature | Why Skip |
+    |---------|----------|
+    | **Org chart** | job-runner has no teams, no delegation |
+    | **Full database** | JSON + files sufficient for single-user |
+    | **React web UI** | MCP output is sufficient for developer use |
+    | **Approval gates** | Single-user tool, no governance needed |
+    | **Secrets vault** | Env vars sufficient |
+    | **Multi-instance scaling** | Single process, not a service |
+
+    ---
+
+    ## 6. Plain Assessment
+
+    ### Where Paperclip Over-Builds (for job-runner's scope)
+
+    The mythology: *"We need a full company OS."*
+
+    Paperclip isn't over-engineered for *its* problem (autonomous agent companies). But ported onto job-runner's problem (isolated task spawning), it would add 2000 lines of org chart/heartbeat/approval infrastructure to solve a 50-line problem.
+
+    Unnecessary for job-runner:
+    - Heartbeat scheduler (assumes long-running agents; job-runner spawns and forgets)
+    - WebSocket live events (assumes multiple observers; job-runner has single caller)
+    - Org chart (assumes team structure; job-runner has no teams)
+
+    ### Where job-runner Has Genuine Advantages
+
+    | Dimension | job-runner | Paperclip |
+    |-----------|----------|-----------|
+    | **Deploy footprint** | `npx job-runner` | Docker + DB + S3 + UI setup |
+    | **Onboarding** | 5 min | 1 hour |
+    | **Single-task speed** | Spawn in 2 sec | Wait for heartbeat tick |
+    | **Codebase size** | 660 lines | ~50,000+ lines |
+    | **Dependencies** | ~20 npm packages | 100+ |
+
+    **Real scenario — fix 10 bugs in a repo:**
+    - job-runner: `spawn_agent(repo, task)` x10 → 2 min total
+    - Paperclip: Set up instance → create company → hire agent → assign issues → wait for heartbeat → 30 min setup + 5 min execution
+
+    **job-runner's simplicity IS the feature.**
+
+    ### The Friction Point
+
+    Don't merge them. They're in different layers:
+    - **job-runner** → tactical execution layer (spawn + capture)
+    - **Paperclip** → strategic coordination layer (org + governance + continuity)
+
+    **The right move:** Build job-runner as a Paperclip adapter. Paperclip orchestrates job-runner jobs. Get org/governance for free without polluting job-runner's codebase.
+
+    ---
+
+    ## 7. Recommended Roadmap
+
+    ### Phase 1 — Ship (No changes)
+    Current job-runner is well-scoped. Good foundation.
+
+    ### Phase 2 — High ROI (Implement)
+    1. Session persistence → multi-step workflows
+    2. Cost tracking → visibility
+    3. Named profiles → reduce boilerplate
+
+    ### Phase 3 — Medium ROI
+    1. Adapter interface → future runtimes
+    2. Workspace caching → speed
+    3. Structured logs → queryability
+
+    ### Phase 4 — Avoid
+    - Org chart, web UI, approval gates, secrets vault, multi-instance scaling
+
+    ### Long-term Option
+    Implement job-runner as a Paperclip adapter (`packages/adapters/job-runner/`) rather than porting Paperclip features into job-runner.
+
+    ---
+
+    ## 8. job-runner Codebase Reference
+
+    ```
+    dist/agent.js   273 lines — JobManager, spawn, run, cancel
+    dist/claude.js  112 lines — runClaude, extractText, resolveClaude
+    dist/index.js   227 lines — MCP server, tool definitions
+    dist/state.js    47 lines — JSON persistence, PID checks
+                    ─────────
+    Total:          659 lines — clean, focused, ships fast
+    ```
+
+    Paperclip server: ~50,000 lines (estimate), 20+ packages in monorepo.
+
+    **Both are correct for their problem.**
+  """
+}

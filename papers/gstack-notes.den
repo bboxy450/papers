@@ -1,0 +1,273 @@
+module papers.`gstack-notes`
+
+proposal GstackNotes {
+  title  "Notes on gstack: a skills system where the asset is curation"
+  status Published on date"2026-03-28"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "A widely used set of agent skills is mostly Markdown workflow judgement plus one persistent browser daemon; the value is the curation of the workflow, not the code."
+  claims "The skills encode a sprint workflow: think, plan, build, review, test, ship, reflect",
+         "The one real technical piece is a browser daemon kept alive to avoid cold starts",
+         "Prompt files with workflow structure are cheap to copy; judgement about which workflow is not"
+  evidence "Reported: a reading of the repository at version 0.13.3.0 in March 2026",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Notes on a third-party project, https://github.com/garrytan/gstack; credit to its author"
+  body """
+    # GSTACK RESEARCH — our stack integration map
+
+    **Source:** https://github.com/garrytan/gstack
+    **Author:** Garry Tan, President & CEO, Y Combinator
+    **Version:** 0.13.3.0
+    **Date analyzed:** 2026-03-28
+
+    ---
+
+    ## Executive Summary
+
+    - **gstack is a Claude Code skills system** — 28 Markdown skill files encoding sprint workflow judgment (Think→Plan→Build→Review→Test→Ship→Reflect), plus a persistent Playwright browser daemon (~2500 lines TypeScript) that keeps Chromium alive at 100-200ms/command vs 3s cold start.
+    - **The moat isn't code, it's curation.** The browser binary is the only real technical piece. The skills are prompt engineering with workflow structure. The actual value: Garry's product/eng judgment embedded as Markdown that Claude reads at invocation.
+    - **Direct fork opportunity:** The skills system is open-source, MIT licensed, and designed to be forked. Real edge = whoever injects the right domain-specific judgment (trading signals, security research, pipeline automation) into their own fork first. That window is now.
+
+    ---
+
+    ## Architecture Breakdown
+
+    ### 1. Persistent Browser Daemon (the hard piece)
+
+    ```
+    Claude Code → CLI binary → POST /command → Bun.serve() HTTP server → CDP → Chromium (headless)
+    ```
+
+    - Binary built with `bun build --compile` → single ~58MB file, zero node_modules at runtime
+    - State file: `.gstack/browse.json` (pid, port 10000-60000 random, bearer token UUID)
+    - Auto-shutdown: 30min idle
+    - Security: localhost only, bearer token auth, cookies never written plaintext to disk
+    - **Ref system:** `page.accessibility.snapshot()` → ARIA tree → @e1, @e2... refs → Playwright Locators (getByRole). No DOM mutation (breaks on CSP, React hydration, Shadow DOM)
+    - Staleness detection: `locator.count()` check in ~5ms vs 30s Playwright timeout
+
+    Key source files:
+    - `browse/src/commands.ts` — ALL commands, single source of truth
+    - `browse/src/server.ts` — Bun HTTP daemon
+    - `browse/src/browser-manager.ts` — Playwright + ref system
+    - `browse/src/snapshot.ts` — ARIA tree walker
+
+    ### 2. Skill Template System
+
+    ```
+    SKILL.md.tmpl (human prose + {{PLACEHOLDERS}})
+      ↓ scripts/gen-skill-docs.ts  (reads source code metadata)
+      ↓ SKILL.md (auto-generated, committed)
+    ```
+
+    **Why this matters:** Docs never drift from code. When commands.ts changes, re-run the generator, all 28 skills pick up the new command table automatically. This is the pattern to steal for job-runner.
+
+    Key placeholders:
+    - `{{PREAMBLE}}` — update check, session tracking, ELI16 mode at 3+ sessions
+    - `{{COMMAND_REFERENCE}}` — categorized table auto-extracted from commands.ts
+    - `{{REVIEW_DASHBOARD}}` — pre-ship checklist block (shared across review/ship/qa)
+    - `{{TEST_BOOTSTRAP}}` — framework detection + test runner bootstrap
+    - `{{CODEX_PLAN_REVIEW}}` — cross-model review (OpenAI Codex CLI as second opinion)
+
+    ### 3. Sprint Structure (the process layer)
+
+    ```
+    /office-hours → /autoplan → /plan-ceo-review + /plan-eng-review + /plan-design-review
+         ↓
+    /qa → /review → /cso (security) → /ship → /land-and-deploy → /canary
+    ```
+
+    Each skill feeds the next. `/office-hours` writes design doc → `/plan-eng-review` reads it → `/qa` picks up test plan → `/review` gets the diff. Process is what makes parallel agents not devolve into chaos.
+
+    ### 4. Multi-Agent Architecture
+
+    - **Conductor.build** for parallel sprints — each workspace gets its own browse daemon on a random port (hence the 10000-60000 range, supports 10+ parallel sessions)
+    - **Sidebar agent** — Chrome extension Side Panel spawns `claude -p` child instances, each task ≤5min, file drop relay via `.context/sidebar-inbox/`
+    - **Cross-model second opinion** — `/codex` runs OpenAI Codex CLI on same diff, then overlap analysis between Claude and OpenAI findings
+
+    ### 5. Design Binary ($D) — new in v0.13.0
+
+    ```
+    $D generate "description" → GPT Image API → pixel mockup in ~40s
+    $D extract → GPT-4o vision → DESIGN.md (colors, typography, spacing) → future mockups inherit
+    $D evolve → live screenshot → mockup showing delta → starts from reality not blank canvas
+    ```
+
+    Comparison board: self-contained HTML, star ratings, remix grid (layout from A + colors from B).
+
+    ---
+
+    ## What We DON'T Have That We Should Steal
+
+    ### Priority 1: Skill Template Generation
+
+    **What gstack has:** `scripts/gen-skill-docs.ts` + SKILL.md.tmpl pattern. Auto-sync docs from source.
+
+    **What we have:** Manual system prompts in oracle-role-prompts.py, CLAUDE.md as static doc.
+
+    **Steal:** Build a template generator for job-runner's system prompts. Placeholders for model capabilities, tool listings, current configs. Re-generate when stack changes. Prevents prompt drift.
+
+    **Effort:** ~100 lines Python, high leverage.
+
+    ### Priority 2: Review Checklist as Executable Protocol
+
+    **What gstack has:** `review/checklist.md` — two-pass review (CRITICAL vs INFORMATIONAL), fix-first heuristic (AUTO-FIX mechanical, ASK judgment calls), LLM output trust boundary checks.
+
+    **What we have:** No structured review step in the collision pipeline.
+
+    **Steal:** Add a `/review` equivalent to the ensemble collision workflow. After synthesis, run Pass 1 CRITICAL checks: LLM output trust boundary (our biggest risk — model outputs going to trading decisions without validation), enum completeness, race conditions in async pipeline.
+
+    **Effort:** New specialist role + checklist.md for the project domain.
+
+    ### Priority 3: Session Tracking + ELI16 Degradation Mode
+
+    **What gstack has:** Preamble counts active sessions (files in `~/.gstack/sessions/$PPID` modified last 2h). At 3+ sessions → ELI16 mode re-grounds context on every question.
+
+    **What we have:** No awareness of parallel session state or context drift detection.
+
+    **Steal:** Track session depth in ensemble-collision.py. At high session count, add a context re-anchoring step before each synthesis round. Prevents context drift in long collision runs.
+
+    **Effort:** ~20 lines + session state file.
+
+    ### Priority 4: Design Memory ($D extract) Pattern
+
+    **What gstack has:** Vision model analyzes approved output → writes structured DESIGN.md → future runs inherit decisions.
+
+    **What we have:** No output memory. Each collision run starts cold.
+
+    **Steal:** After high-signal collision outputs (HOT items in x-research), run a `$D extract` equivalent — vision or text model analyzes the output → writes key findings to a FINDINGS.md → next collision run loads it as context. Persistent intelligence accumulation.
+
+    **Effort:** One new post-synthesis step in collision pipeline.
+
+    ### Priority 5: Persistent Browser Daemon Pattern (future)
+
+    **What gstack has:** Bun binary, keeps Chromium alive, 100ms/command, ARIA ref system.
+
+    **What we have:** No browser automation in the intelligence stack.
+
+    **Future steal:** When job-runner needs to read live X feed or verify price data in browser, use gstack's browse binary directly (MIT license) rather than rebuilding. Just `$B goto URL`, `$B text` to extract, pass to ensemble collision models.
+
+    **Effort:** Install gstack, call `$B` commands from ensemble-tools.py.
+
+    ---
+
+    ## Concrete Integration Opportunities
+
+    ### 1. chat-bridge: gstack browse for live feed reading
+
+    ```python
+    # ensemble-tools.py tool addition
+    def browse_url(url: str) -> str:
+        '''Use gstack browse daemon to read a URL. 100ms vs cold-start.'''
+        result = subprocess.run(
+            ["browse", "goto", url, "&&", "browse", "text"],
+            capture_output=True, text=True
+        )
+        return result.stdout
+    ```
+
+    Install gstack → `$B` available → tools in ensemble-tools.py call it → doomscroll protocol gets real browser data.
+
+    ### 2. job-runner: Template-driven system prompts
+
+    ```python
+    # scripts/gen-oracle-prompts.py
+    RESOLVERS = {
+        "{{MYTH_PREAMBLE}}": generate_myth_preamble,
+        "{{MODEL_CAPABILITIES}}": lambda: read_model_configs(),
+        "{{COLLISION_RULES}}": lambda: read_collision_protocol(),
+        "{{REVIEW_PASS}}": lambda: read_checklist_md(),
+    }
+
+    def generate_prompt(template_path: str) -> str:
+        template = open(template_path).read()
+        for placeholder, resolver in RESOLVERS.items():
+            template = template.replace(placeholder, resolver())
+        return template
+    ```
+
+    `oracle-role-prompts.py` becomes template-driven. Add `{{REVIEW_PASS}}` to Contradiction Hunter — it now checks its own output for LLM trust boundary issues before returning.
+
+    ### 3. the project CLAUDE.md: Sprint structure
+
+    Add explicit skill commands to `.claude/CLAUDE.md`:
+    ```
+    /ensemble-collision [topic]  — Run high-entropy 3-model collision
+    /ensemble-review [output]    — Pass 1 CRITICAL checks on collision output
+    /ensemble-doomscroll [url]   — Browse + extract + collision pipeline
+    /retro                    — Review recent HOT items, check predictions vs outcomes
+    ```
+
+    ---
+
+    ## Plain Analysis
+
+    **What gstack thinks it is:** "Virtual engineering team. 600K LOC in 60 days. Garry Tan's exact setup."
+
+    **What it actually is:** A prompt engineering framework with one clever technical piece (Playwright daemon). The viral numbers are highway. The actual mechanism is ~3000 lines of TypeScript and ~28 Markdown files encoding one person's workflow judgment.
+
+    **The mythology gstack runs on:** "Process = quality." The sprint structure (Think→Plan→Build→Review→Ship) is borrowed from human team workflows. It works because it creates checkpoints that catch context drift. But it's a mythology — there's no guarantee a well-structured AI sprint produces better output than a direct collision. The structure reduces variance, not error.
+
+    **Where the gap is:**
+    - gstack optimizes for shipping features (web apps, products, code)
+    - We're optimizing for signal extraction (what's real vs narrative in markets/tech)
+    - The skills that transfer: review (catch model errors), session tracking (context drift), template system (prompt maintenance)
+    - The skills that don't: /qa (we're not building UIs), /cso (wrong domain), /retro (our version needs trading P&L awareness, not commit streaks)
+
+    **The tension worth sitting in:**
+    gstack encodes Garry Tan's judgment. We need to encode our own. The fork moment is now — before gstack skills become the default and everyone runs the same mythology. Inject trading/market/signal judgment NOW while the window is asymmetric.
+
+    **Plain fires:** Good boy wants to install gstack wholesale and use Garry's process. Naughty boy wants to ignore it entirely, "not invented here." Edge boy sees: steal 4 specific mechanisms, inject our domain judgment, ignore the YC branding wrapper.
+
+    ---
+
+    ## Games Framework
+
+    **Who built this:** Garry Tan, YC CEO, 3M+ Twitter followers. Running the Game 7 play — technical credibility + platform + viral numbers = authority bootstrap.
+
+    **What game they're playing:** Mindshare capture. MIT license is not generosity, it's growth hacking. Every fork = distribution. Every "powered by gstack" = more GitHub stars. The YC application pitch embedded in every skill? That's the revenue model — pipeline for YC applicants.
+
+    **The timing play for us:**
+    - Window: now, before the "gstack skills" pattern becomes default Claude Code behavior
+    - Play: fork, inject the project judgment (trading signals, narrative analysis, pipe/highway detection), publish as cc-intelligence-skills
+    - Asymmetry: gstack has product/startup judgment. We have market/signal judgment. Zero overlap. No competition.
+    - Moat: embedded mythology. Anyone can fork the files. No one else has our collision framework + doomscroll protocol + oracle specialist system to inject.
+
+    **What to actually do:**
+    1. Install gstack (MIT, 5 minutes)
+    2. Use `$B` commands directly from ensemble-tools.py for browser data
+    3. Fork the template system pattern, NOT the skills themselves
+    4. Write our own SKILL.md.tmpl files for: `/ensemble-doomscroll`, `/ensemble-collision`, `/ensemble-review`, `/x-read`
+    5. Keep the 28 gstack skills available but treat as separate mythology
+
+    ---
+
+    ## Recommended Next Steps (specific, actionable)
+
+    **This week:**
+    1. `git clone https://github.com/garrytan/gstack.git ~/.claude/skills/gstack && ./setup` — get browse daemon available
+    2. Add `browse_url()` tool to ensemble-tools.py — 20 lines, unlocks real browser data in collision pipeline
+    3. Copy `review/checklist.md` as starting point, strip to the project relevant checks (LLM trust boundary, async race conditions) — add as Pass 1 to Contradiction Hunter specialist
+
+    **This month:**
+    4. Build `scripts/gen-oracle-prompts.py` — template generator for oracle-role-prompts.py using gstack resolver pattern
+    5. Session tracking in ensemble-collision.py — detect context drift at N rounds, re-anchor before next synthesis
+    6. Write SKILL.md.tmpl files for our 3 core workflows: doomscroll, collision, x-read
+
+    **Longer term:**
+    7. Build `FINDINGS.md` persistence — after HOT collision outputs, extract key claims, load in next session (gstack's $D extract pattern applied to intelligence accumulation)
+    8. `/retro` equivalent — weekly review of HOT items vs outcomes, update mythology accuracy scores
+
+    ---
+
+    ## Raw File Reference
+
+    Full raw research data: `/GSTACK_RESEARCH_RAW.md` (in this repo, agent-generated)
+
+    Key source files to read directly:
+    - `https://raw.githubusercontent.com/garrytan/gstack/main/ARCHITECTURE.md`
+    - `https://raw.githubusercontent.com/garrytan/gstack/main/ETHOS.md`
+    - `https://raw.githubusercontent.com/garrytan/gstack/main/review/checklist.md`
+    - `https://raw.githubusercontent.com/garrytan/gstack/main/browse/src/commands.ts`
+    - `https://raw.githubusercontent.com/garrytan/gstack/main/scripts/resolvers/index.ts`
+  """
+}

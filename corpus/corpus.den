@@ -1,0 +1,138 @@
+module corpus.corpus
+
+spec Corpus {
+  title "The papers corpus: what it is, how it is built, and what may be published"
+  intent "One public corpus of papers and specifications on agent systems that an agent can read with plain HTTP, that a person can see as a map, and that never carries an identity other than its author's."
+  status accepted
+  acceptance "GET / without Accept: text/html returns llms.txt; with it, the map page",
+             "Every record is served as text at the path it has in the repository, with open CORS",
+             "index.json lists every record with kind, title, intent, links, byte size and SHA-256, and the live bytes match those hashes",
+             "Every paper is a sound Den record with title, author, contact, intent, claims, evidence and origin",
+             "No published file contains a word on the forbidden list, and no paper contains an address other than the contact",
+             "Every copied specification is byte-identical to its origin at the recorded commit",
+             "The map servitor runs with no ports granted"
+  body """
+    # The papers corpus
+
+    Operator, 2026-12-16: publish the research as papers; agents first; Den is the
+    format; WASM is for people to see things; publish Singularity's specifications
+    too; publish as Boxy and nobody else.
+
+    ## Records
+
+    | Path | Kind | Form |
+    |---|---|---|
+    | `papers/<slug>.den` | paper | Den `proposal` header record with a Markdown body |
+    | `specs/singularity/**` | specification | copied from Singularity: Den, Markdown with a signed header, Lean proofs |
+    | `corpus/corpus.den` | this record | Den prose `spec` |
+
+    Den has no `paper` kind. `proposal` is the kind for a design offered for
+    review, and the checker keeps fields it does not know, so a paper adds:
+
+    | Field | Rule |
+    |---|---|
+    | `author` | always `Boxy (bboxy450)` |
+    | `contact` | the one address a paper may contain |
+    | `intent` | the thesis in one sentence |
+    | `claims` | statements a reader can test |
+    | `evidence` | each line starts Observed, Reported or Argued, and says what was not verified |
+    | `origin` | what the paper was adapted or copied from, without naming a private source |
+    | `cites` | public URLs only |
+
+    One idea lives in one record. A paper that restates another is merged into it.
+
+    ## What may be published
+
+    1. **One identity.** Author and contact are Boxy. No other person, account,
+       company, package scope, machine name or local path appears anywhere in the
+       repository or on the site.
+    2. **The gate holds it.** `forbidden.sha256` is a list of SHA-256 hashes of
+       lowercase words and hyphenated pairs. `build.py --check` hashes every word
+       and adjacent pair of every published file and refuses a match. The words
+       themselves are kept outside the repository, so the gate does not leak what
+       it guards.
+    3. **Rewrite, do not republish.** Text that is public elsewhere under another
+       name is rewritten, because a text search would join the two.
+    4. **Nothing personal.** No finances, positions, applications, correspondence
+       or journals.
+    5. **No attack playbooks.** Defensive analysis is in scope; step-by-step
+       offensive material is not.
+    6. **Third-party work is credited** in `origin` and `ATTRIBUTION.md`, and
+       quoted only as far as analysis needs.
+    7. **A copied specification that trips the gate is not copied.** The rest
+       stay byte-identical; none is edited.
+
+    ## Pipeline
+
+    ```mermaid
+    flowchart LR
+      P[papers/*.den] --> C{make check}
+      S[specs/singularity at a pinned commit] --> C
+      C -->|Den sound, fields, links, identity gate, specs equal origin| B[build.py]
+      B --> T[viewer/src/corpus.rs]
+      T --> W[viewer.wasm]
+      B --> D[dist: records, index.json, llms.txt, llms-full.txt]
+      W --> D
+      D --> X[wrangler deploy]
+      X --> V[verify.py --live: fetch and hash every record]
+    ```
+
+    | Command | Does | Exit 0 means |
+    |---|---|---|
+    | `make check` | Den checker built from the pinned Singularity commit, `build.py --check`, `verify.py` | every acceptance line that can be checked offline holds |
+    | `make` | check, generate the servitor's table, compile it, write `dist/` | the site is built |
+    | `make deploy` | build, `npx wrangler deploy`, `verify.py --live` | the live site serves exactly what was built |
+    | `make mirror SING=<checkout> SING_REV=<sha>` | copy the specifications again and drop any that trip the gate | the copy is at that commit |
+
+    Private sources are wrapped into papers by a script kept outside the
+    repository, because its replacement rules name what must not be published.
+    Its output is the `.den` files; the gate judges them like any other.
+
+    ## Site
+
+    - Cloudflare Worker `bboxy450-papers` with static assets, custom domain
+      `papers.bboxy450.lol`.
+    - `worker.js` runs only for `/`: a client that does not ask for `text/html`
+      gets `llms.txt`. Everything else is served straight from assets.
+    - `web/_headers` sets `text/plain` for records and
+      `Access-Control-Allow-Origin: *`.
+
+    ## The map servitor
+
+    One `no_std` Rust crate, `viewer/`, compiled to `viewer.wasm` and run in the
+    browser by the bboxy450-wasm web host (`web/bboxy.js`).
+
+    - **Job:** draw every record as a tile and say which one is selected.
+    - **Watch:** open the site in a browser. Colour is kind, width grows with size.
+      Pointing shows title and intent; a tap or the arrow keys select; the records
+      a specification links to light up.
+    - **Dismiss:** close the view. It keeps nothing outside it.
+    - **Ports:** `open` carries the selected path out; `goto` takes a path in.
+      Denied both, it still runs, because the table is compiled in.
+
+    ## Decisions
+
+    | Decision | Reason |
+    |---|---|
+    | Papers are `proposal` records | Den has no `paper` kind; adding one is Singularity's call |
+    | Specifications are copied, not rewritten | they are the source of truth elsewhere; a copy that drifts is worse than none |
+    | The root negotiates on `Accept` | agents get text by default with no special URL |
+    | The gate stores hashes | a plaintext blocklist would publish the list |
+    | History was replaced once, on 2026-12-16 | the first commit carried origin links that broke rule 1 |
+
+    ## Gaps
+
+    - The evidence grade of a wrapped paper is the source document's own; wrapped
+      bodies were scanned, not line-edited.
+    - The gate matches exact words. A new private name must be added to the list
+      before it can be caught.
+    - The servitor is not stored as a Singularity artifact, so there is no inline
+      Play link yet.
+    - No formal model: the corpus has no concurrent state.
+
+    ## Not published yet
+
+    Further research on agent memory, temporal stores, test attestation and
+    self-improving agents exists and needs rewriting under rule 3 first.
+  """
+}

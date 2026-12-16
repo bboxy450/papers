@@ -1,0 +1,388 @@
+module papers.`swarm-task-design`
+
+proposal SwarmTaskDesign {
+  title  "swarm_task: one prompt, a decomposition, parallel agents and one synthesis"
+  status Published on date"2026-05-24"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "A parallel swarm is one coordinator that decomposes a prompt, runs the leaves at once under explicit ceilings and synthesises one deliverable; a job runner that already spawns agents needs only the decomposition and synthesis steps."
+  claims "Stripped of marketing, a commercial agent swarm is decompose, run N sub-agents in parallel, synthesise",
+         "The real ceiling is API rate limits and a cost cap, not an agent count",
+         "A swarm beats a single agent only when the leaves are independent; for coupled work it adds cost and synthesis loss",
+         "The design is one tool with max_agents and a budget per agent"
+  evidence "Reported by the source document; not re-verified for this corpus",
+           "The commercial system's internals are inferred from its public material",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's design proposal of May 2026"
+  body """
+    # job-runner Swarm Architecture
+    ## Kimi Agent Swarm Analysis → Concrete Design Proposal
+
+    *Research date: 2026-05-24*
+
+    ---
+
+    ## 1. What Kimi Swarm Actually Does
+
+    **Strip the marketing:** Kimi Agent Swarm is a web-based parallel task execution system with a centralized coordinator and explicit resource ceilings. The core mechanism:
+
+    ```
+    One prompt → Decompose → N parallel sub-agents → Coordinator synthesizes → One deliverable
+    ```
+
+    **The actual mechanism:**
+
+    - **Coordinator model:** K2.6 (Moonshot's flagship model) acts as the decomposition and synthesis brain.
+    - **Sub-agent model:** Unspecified — likely smaller/faster models running the leaf tasks. Marketing doesn't distinguish.
+    - **Decomposition:** K2.6 takes a single user prompt and breaks it into independent parallel subtasks. This is automatic — the user writes one natural language prompt, K2.6 decides the subtask graph. No manual step enumeration.
+    - **Execution:** All sub-agents run simultaneously (not queued, not sequential). The thread claims 300 max concurrent agents.
+    - **Synthesis:** K2.6 reads all sub-agent outputs and assembles one coherent deliverable. The coordinator's context window is the aggregation buffer — explicit architectural bottleneck named by the thread itself.
+    - **Ceiling claims:** 300 sub-agents, 4,000 coordinated steps per task. These are documented system limits, not theoretical — the coordinator enforces them during decomposition.
+
+    **Communication model:** Star topology. All outputs flow back to coordinator. No direct agent-to-agent communication. This trades lateral flexibility for audit simplicity and conflict resolution clarity.
+
+    **Plain read on the marketing:**
+    What it *claims*: "China quietly built a revolutionary swarm system that changes productivity."
+    What it *actually is*: A well-engineered parallel DAG executor with automatic task decomposition and a synthesis pass. The novel pieces are (a) one-prompt auto-decompose and (b) a synthesis agent that produces one deliverable from N outputs. The "300 agents" number is a resource ceiling, not a capability claim. Most tasks use far fewer.
+
+    The genuinely novel part: **the auto-decompose + synthesize loop is end-user accessible through a web interface with no configuration.** Claude Agent Teams and job-runner both require the human coordinator to manually enumerate the DAG. Kimi hides this behind a single prompt.
+
+    ---
+
+    ## 2. What job-runner Already Has
+
+    job-runner is already a sophisticated multi-agent coordination system. Current state on the swarm spectrum:
+
+    ### Spawning and DAG execution
+    - **`spawn_agent`**: Clone repo, run Claude Code agent with full autonomy. Supports `depends_on` for sequential dependencies.
+    - **`create_plan`**: Multi-step DAG in one call. Steps have IDs and `depends_on` references. This is job-runner's closest analog to swarm — but it requires the *human* to enumerate the steps.
+    - **`wait_for_job`**: Zero-poll blocking. Redis pub/sub at `ar:job:done:{job_id}` for instant notification.
+    - **`list_jobs`**, **`get_job_output`**: Full observability of the running fleet.
+
+    ### State and persistence
+    - **Redis-backed:** All job state, output streams, scoring, learnings stored in Redis. Auto-provisioned on startup.
+    - **Profiles:** Named spawn configs with `{{variable}}` templates. Equivalent to swarm templates.
+    - **Session resumption:** `session_id` parameter resumes prior Claude sessions. Sub-agents can build on each other's work.
+
+    ### Scoring and evaluation
+    - **`AGENT_SCORE` parsing:** job-runner parses float scores from job output. Jobs are scored 0.0–1.0.
+    - **Evaluator agent (`evaluator.ts`):** Purpose-built agent that reads N variant job outputs, computes scores, selects winner via `best_score`, `score_prop`, or `latest` strategy.
+    - **`set_job_score`:** Explicit score setting MCP tool.
+    - **`min_score` filter on `list_jobs`:** Can filter fleet to only jobs that passed threshold.
+
+    ### Coordinator / event loop
+    - **`Coordinator` class:** Redis Stream consumer reading from `ar:event-stream`. Fires on `done`/`failed` events, spawns follow-up jobs via `coordinator_plan.next_step`, publishes notifications to `ar:notify:<namespace>`.
+    - **`MetaAgentManager`:** Long-running coordinator Claude session per namespace. Polls Redis input queue, runs `claude --continue` for conversational coordination. This is the AXIOM coordinator layer.
+    - **CronEngine:** Scheduled recurring job spawning.
+
+    ### Driver diversity
+    - Multiple agent drivers: `claude`, `aider`, `openai`, `qwen`, `kimi`, `deepseek`, `pi`, `gemini`, `amp`, `codex`.
+    - `ollama_model` + `ollama_host` for local model routing.
+    - Per-job model and driver selection.
+
+    ### Where job-runner sits on the swarm spectrum
+
+    ```
+    Single agent ←————————————————————————→ Full swarm
+                 job-runner today         Kimi Swarm
+                      ↑
+              DAG execution with
+              human-enumerated steps,
+              evaluator for winner selection,
+              no auto-decompose or synthesis
+    ```
+
+    job-runner has the *execution infrastructure* for swarm behavior. What it lacks is the *intelligence layer* that converts "one prompt" into "N parallel tasks + one synthesis pass."
+
+    ---
+
+    ## 3. The Gap
+
+    ### 3.1 Auto-decomposition
+
+    | | Kimi | job-runner |
+    |---|---|---|
+    | Task input | One natural language prompt | Manually enumerated steps in `create_plan` |
+    | Decomposition | K2.6 auto-decomposes | Human coordinator decides parallelization |
+    | Step count | Up to 300 auto-derived sub-tasks | Human-specified, practical limit ~10 |
+
+    **Impact:** For tasks like "research 40 papers" or "generate 100 CVs," a human using job-runner must either write 100 `spawn_agent` calls manually or write a meta-prompt that tells the meta-agent to enumerate and spawn them. There's no single-prompt swarm entry point.
+
+    ### 3.2 Synthesis pass
+
+    | | Kimi | job-runner |
+    |---|---|---|
+    | Aggregation | K2.6 reads all N outputs, produces one deliverable | N job outputs sit in Redis. Human reads them. |
+    | Output | One file/report/dataset | N separate job artifacts |
+
+    job-runner's **evaluator** picks the *best* variant — but it selects, not synthesizes. For research tasks where all 40 paper analyses are valuable (not competing variants), there's no agent that reads all N and writes one document.
+
+    ### 3.3 Parallel ceiling
+
+    | | Kimi | job-runner |
+    |---|---|---|
+    | Documented ceiling | 300 agents | No published limit |
+    | Practical limit | 300 (coordinator enforced) | ~10–20 (API rate limits, cost caps) |
+    | Queue depth | Explicit 4,000 step budget | Redis-backed queue, theoretically unlimited |
+
+    job-runner's actual ceiling is **API key rate limits and cost caps** (`max_budget_usd`). The Redis/Bull queue can handle thousands of pending jobs. The bottleneck is Anthropic API throughput. At $20/job default cap and Sonnet 4.6 pricing, 300 agents × $20 = $6,000 theoretical max per swarm. Practical: 10–20 agents under a $100–200 budget.
+
+    ### 3.4 Coordinator synthesis
+
+    Kimi's coordinator makes **two passes**: (1) decompose → dispatch, (2) collect all outputs → synthesize one deliverable.
+
+    job-runner's coordinator (`Coordinator` class) makes **one pass**: dispatch `next_step` when a job completes. It can chain jobs but has no concept of "collect all N parallel outputs and run a synthesis agent over all of them."
+
+    ### 3.5 4,000 steps — what it means architecturally
+
+    "4,000 coordinated steps" = total tool calls / sub-task operations across all agents in one swarm run. Not agent count. A 300-agent swarm where each agent makes 13 tool calls = ~4,000 steps. This is a compute budget ceiling, not a complexity ceiling.
+
+    job-runner equivalent: `max_budget_usd` × agents. At Sonnet 4.6 rates (~$0.003/1K tokens), 4,000 steps ≈ $10–15 total compute budget distributed across the fleet.
+
+    ---
+
+    ## 4. Design Proposal: `swarm_task`
+
+    A new MCP tool that converts one natural language prompt into Kimi-class swarm behavior using job-runner's existing infrastructure.
+
+    ### 4.1 Tool interface
+
+    ```typescript
+    swarm_task({
+      // Required
+      repo_url: string,           // Target repo for all sub-agents
+      goal: string,               // High-level goal — the one natural language prompt
+
+      // Decomposition control
+      max_agents?: number,        // Max parallel sub-agents (default 10, hard cap 50)
+      decompose_model?: string,   // Model for decomposer (default: coordinator model)
+
+      // Synthesis control
+      synthesize?: boolean,       // Run synthesis agent after all sub-agents complete (default true)
+      synthesis_prompt?: string,  // Custom instruction for the synthesis agent
+      synthesis_output?: string,  // Where to write the synthesized output (path in repo)
+
+      // Passthrough to spawn_agent
+      max_budget_usd?: number,    // Per-agent budget cap (default 5)
+      agent_driver?: string,      // Driver for sub-agents
+      agent_model?: string,       // Model for sub-agents
+    })
+    // → { swarm_id: string, decomposer_job_id: string, status: "decomposing" }
+    ```
+
+    ### 4.2 Execution flow
+
+    ```
+    swarm_task(goal) 
+      │
+      ├─ [Step 1] Decomposer agent
+      │    Input: goal + decompose prompt
+      │    Output: JSON array of subtask specs
+      │    Model: coordinator model (Claude Sonnet 4.6)
+      │
+      ├─ [Step 2] Fan-out (concurrent spawn_agent calls)
+      │    N = min(subtask count, max_agents)
+      │    Each gets: repo_url + subtask spec as task
+      │    All launched simultaneously (no depends_on)
+      │    Wait via: Promise.all(wait_for_job(id)) or Redis pub/sub fan-in
+      │
+      └─ [Step 3] Synthesis agent (if synthesize=true)
+           Input: goal + all N job outputs concatenated
+           Output: one unified deliverable committed to repo
+           Model: coordinator model
+           depends_on: all N sub-agent job IDs
+    ```
+
+    ### 4.3 Decomposer prompt structure
+
+    The decomposer is a single-shot agent (no repo, no code) that converts the goal into a structured subtask list:
+
+    ```
+    You are a task decomposition engine. Your output must be valid JSON.
+
+    GOAL: {goal}
+
+    Decompose this goal into {max_agents} or fewer independent parallel subtasks.
+    Each subtask must:
+    - Be independently executable without knowledge of other subtasks
+    - Produce a concrete artifact (file, data, report section)
+    - Be completable by a single Claude Code agent with repo access
+
+    Output JSON array:
+    [
+      { "id": "subtask-1", "task": "<full task description for the agent>" },
+      { "id": "subtask-2", "task": "<full task description for the agent>" },
+      ...
+    ]
+
+    Return ONLY the JSON array. No explanation.
+    ```
+
+    The decomposer runs as a `spawn_agent` job with `no_preamble: true` and a minimal repo (or the target repo). Its output is parsed as JSON to extract the subtask array.
+
+    ### 4.4 Synthesis agent prompt structure
+
+    ```
+    You are a synthesis agent. Your job is to combine outputs from {N} parallel research agents
+    into one unified deliverable.
+
+    ORIGINAL GOAL: {goal}
+
+    SYNTHESIS INSTRUCTION: {synthesis_prompt or "Produce one coherent document that integrates all findings."}
+
+    SUB-AGENT OUTPUTS:
+    --- subtask-1 ---
+    {output_1}
+    --- subtask-2 ---
+    {output_2}
+    ...
+
+    Write the final synthesized output to: {synthesis_output}
+    Commit it to the repo and open a PR.
+    ```
+
+    ### 4.5 Redis fan-in pattern
+
+    job-runner already publishes to `ar:job:done:{job_id}` on completion. The swarm coordinator can subscribe to N channels and trigger synthesis when all fire:
+
+    ```typescript
+    // Inside swarm_task implementation
+    const completedJobs = new Set<string>();
+    const required = new Set(subJobIds);
+
+    redis.subscribe(...subJobIds.map(id => `ar:job:done:${id}`));
+    redis.on('message', (channel, payload) => {
+      const { job_id } = JSON.parse(payload);
+      completedJobs.add(job_id);
+      if ([...required].every(id => completedJobs.has(id))) {
+        spawnSynthesisAgent();
+      }
+    });
+    ```
+
+    This is zero-poll fan-in — no polling required.
+
+    ### 4.6 Where the 50-agent ceiling comes from
+
+    **Not Redis/Bull** — the queue handles thousands of jobs trivially.
+
+    **Actual ceiling: Anthropic API rate limits**
+    - Sonnet 4.6: 500 requests/min per API key (as of May 2026)
+    - Each agent makes ~5–20 API calls during startup + execution
+    - 50 agents × 10 calls = 500 API calls burst → hits 1-minute rate limit
+    - With burst capacity and staggered spawning, 50 concurrent agents is safe; 100+ risks 429s
+
+    **Cost ceiling:**
+    - 50 agents × $5 budget = $250 max per swarm
+    - 10 agents × $5 = $50 — practical default for research swarms
+
+    **Recommendation:** Hard cap `max_agents = 50`, default `max_agents = 10`. Allow override with explicit acknowledgment.
+
+    ### 4.7 Additional tool: `get_swarm_status`
+
+    ```typescript
+    get_swarm_status({ swarm_id: string })
+    // → {
+    //   swarm_id: "swarm-abc",
+    //   status: "running" | "synthesizing" | "done" | "failed",
+    //   total_agents: 10,
+    //   done: 7,
+    //   failed: 1,
+    //   pending: 2,
+    //   synthesis_job_id: "xyz" | null,
+    //   estimated_cost_usd: 8.50
+    // }
+    ```
+
+    ---
+
+    ## 5. When Swarm Beats Single Agent — Applied to job-runner
+
+    ### When swarm wins
+
+    **Width > depth tasks:** Tasks where the answer lives across many independent sources, not in deep analysis of one thing.
+
+    | Task | Swarm advantage | Why |
+    |---|---|---|
+    | Research 20 GitHub repos for patterns | 20× faster | Each repo is independent |
+    | Generate 50 variant prompts + score them | 50× faster | No dependency between variants |
+    | Analyze 30 job postings, write tailored CVs | 30× faster | Each CV is independent |
+    | Run security analysis on 10 microservices | 10× faster | Each service is isolated |
+    | Scrape 100 data sources, build dataset | 100× faster | Sources don't depend on each other |
+
+    **Rule:** If you can split the task into N parts where part K doesn't need to know about part K+1, swarm wins.
+
+    ### When single agent wins
+
+    **Depth > width tasks:** Tasks requiring context accumulation, architectural coherence, or sequential reasoning chains.
+
+    | Task | Why single agent wins |
+    |---|---|
+    | Refactor a monorepo with tight coupling | Each change depends on prior changes |
+    | Debug a multi-service race condition | Requires holding full system state in context |
+    | Write a coherent 10,000-word document | Style/voice consistency requires one context |
+    | Evolve a codebase across 20 PRs | Each PR must understand the previous |
+    | Reverse-engineer an undocumented protocol | Insight from step N informs hypothesis at step N+1 |
+
+    **Rule:** If the task requires memory of prior steps to make correct decisions, swarm loses.
+
+    ### The job-runner sweet spot for swarms
+
+    job-runner's existing use cases that map cleanly to `swarm_task`:
+
+    1. **Multi-repo analysis:** "Analyze all 12 repos in * for security vulnerabilities" → 12 agents, one synthesis report.
+    2. **Batch content generation:** "Write landing page copy for 20 target personas" → 20 agents, one synthesized style guide.
+    3. **Parallel research:** "Research 15 competitors in the AI infrastructure space" → 15 agents, one competitive matrix.
+    4. **Multi-service implementation:** "Add rate limiting to 8 microservices" → 8 agents (if services are loosely coupled), one synthesis PR per service.
+    5. **Hypothesis testing:** "Try 5 different approaches to the algorithm, score each, pick best" → evaluator pattern (already exists).
+
+    ---
+
+    ## 6. Plain Lens: What's Real vs. What's Marketing
+
+    ### What Kimi is genuinely doing differently
+
+    1. **Auto-decompose from one prompt.** This is real and absent in job-runner. The UX difference is significant: a user can describe a goal in natural language and get N parallel workstreams without writing JSON.
+    2. **Web-based, no-code interface.** Accessibility advantage — not relevant for job-runner's audience (developers, AXIOM operator).
+    3. **Synthesized single deliverable.** The synthesis pass is real and absent in job-runner's current toolset.
+
+    ### What's marketing
+
+    1. **"300 agents."** The thread's use case examples show 10–40 agents (40 papers, 30 stores, 10 magazine covers). 300 is a ceiling number. No user is actually running 300-agent swarms on web research tasks.
+    2. **"China quietly built."** Moonshot AI is well-known and publicly backed by Alibaba. Nothing quiet about it.
+    3. **"Changes how you think about productivity."** The underlying architecture is standard DAG execution with parallel runners. This has existed in data engineering (Airflow, Prefect, Dagster) for a decade. The novel UX is one-prompt access to DAG execution.
+    4. **"4,000 coordinated steps."** This is a compute budget ceiling, not a capability description. Running 40 agents × 100 tool calls each = 4,000 steps — it's math, not magic.
+
+    ### The real architectural question
+
+    The thread frames this as "Kimi vs Claude Teams." The actual comparison for sophisticated users is **"Kimi vs job-runner"** — both are coordinator + sub-agent systems. job-runner is more powerful on the execution side (DAG, evaluator, profiles, multi-driver). Kimi is more accessible on the input side (one natural language prompt → swarm).
+
+    The gap to close is two functions: `decompose(goal) → subtasks[]` and `synthesize(goal, outputs[]) → deliverable`.
+
+    Both are implementable as thin wrappers over existing job-runner `spawn_agent` calls.
+
+    ---
+
+    ## 7. Implementation Priority
+
+    | Component | Effort | Impact | Priority |
+    |---|---|---|---|
+    | `swarm_task` MCP tool | Medium | High | 1 |
+    | Decomposer agent (prompt + parser) | Low | High | 1 |
+    | Redis fan-in (pub/sub N jobs) | Low | High | 1 |
+    | Synthesis agent (prompt + commit) | Low | High | 1 |
+    | `get_swarm_status` tool | Low | Medium | 2 |
+    | Swarm cost reporting | Low | Medium | 2 |
+    | Web UI for swarm visualization | High | Low | 3 |
+
+    The entire swarm capability — `swarm_task` + decomposer + synthesis — is probably 200–300 lines of TypeScript added to `src/index.ts` (tool schema) and a new `src/swarm.ts` (execution logic). The hard parts are already done: Redis fan-in pattern exists in the coordinator, `spawn_agent` handles all execution, evaluator handles job output reading.
+
+    ---
+
+    ## Summary
+
+    job-runner is already a swarm-capable system missing two thin layers: **auto-decompose** and **synthesis**. Adding `swarm_task` would give it parity with Kimi's core mechanic while retaining job-runner's advantages: multi-driver flexibility, DAG dependencies, scoring, profiles, and local/remote model routing.
+
+    The Kimi comparison is useful not because Kimi is architecturally superior, but because it has a better UX entry point for non-technical users. For AXIOM operations, the better framing is: `swarm_task` as a power tool for tasks that are embarrassingly parallel — where the answer is wide, not deep.
+  """
+}

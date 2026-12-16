@@ -1,0 +1,422 @@
+module papers.`mcp-substrate`
+
+proposal McpSubstrate {
+  title  "What hurts when building stateful MCP servers, and what a helper package must solve"
+  status Published on date"2026-06-11"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "The recurring pain in stateful MCP servers is not the protocol but the missing runtime around it: per-client server state, session lifecycle, auth propagation and repeated boilerplate."
+  claims "A server object that cannot be shared across clients is the most widely hit problem",
+         "Token propagation across tool calls is solved again in every server, usually by environment variable",
+         "The same boilerplate recurs across reference servers and is the natural scope of a helper package"
+  evidence "Reported: drawn from the TypeScript SDK issue tracker, reference servers and download statistics in June 2026; counts are from that date",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's research note of June 2026"
+  body """
+    ---
+    title: MCP Substrate — Developer Pain Points & Package Scope
+    date: 2026-06-11
+    tags: [research, mcp, developer-tools, npm, package-design]
+    type: research
+    ---
+
+    # MCP Substrate — Developer Pain Points & Package Scope
+
+    Research question: what problems do developers face when building stateful MCP servers, and what would a helper package (`mcp-substrate` / `mcp-runtime`) need to solve?
+
+    Sources: typescript-sdk GitHub (252 open issues, 199 open PRs), fastmcp repo, official reference servers, SDK issue deep-dives, npm download API.
+
+    ---
+
+    ## 1. Top Pain Points (ranked by frequency and severity)
+
+    ### Pain 1 — McpServer is not shareable across clients (CRITICAL, widely hit)
+
+    **Evidence:**
+    - Issue #961 ("McpServer can be connected only to one StreamableHTTPServerTransport") — closed **not planned** Dec 16, 2025
+    - Issue #1278 ("Unclear guidance on whether McpServer can be shared between clients") — the official reference examples themselves had this bug, fixed only in Mar 2026 via PR #1610
+    - Issue #820 ("fix: prevent responses being sent to wrong client when multiple transports connect") — merged Jul 2025, addressed a side-effect but not the root constraint
+
+    `McpServer` has a single `_transport` field. When a second client connects and `connect()` is called again, the first client's transport is silently clobbered. The framework's own examples shipped this bug for months. Every HTTP server developer hits this when they first try to handle concurrent clients.
+
+    **Root technical cause:**
+    - `_onrequest` reads `this._transport` (shared instance field) rather than capturing transport from closure
+    - `_onclose()` wipes ALL shared state: `_responseHandlers`, `_progressHandlers`, `_transport = undefined` — closing one client destroys in-flight state for all others
+    - `connect()` replaces `onclose`/`onerror` callbacks — each new client overwrites the previous client's cleanup handlers
+
+    **What developers must do manually:** wrap `new McpServer(...)` in a factory function, construct a fresh instance per transport, maintain their own per-session map. This is ~30–50 lines of glue code that every HTTP MCP server replicates.
+
+    ---
+
+    ### Pain 2 — Memory leak in stateless mode at scale (CRITICAL, production impact)
+
+    **Evidence:**
+    - Issue #2090 ("Stateless mode: per-request McpServer+Protocol allocation causes memory leak at scale") — open as of Jun 2026
+
+    The recommended stateless pattern creates a full `McpServer` + `Protocol` + `StreamableHTTPServerTransport` per HTTP request. Each allocation carries:
+    - 9 Maps/Sets in Protocol
+    - `AjvJsonSchemaValidator` (schema compilation every request)
+    - 3 Maps in StreamableHTTPServerTransport
+
+    Benchmark measured by the issue reporter: 2000 requests → **2,797 req/s**, +3.78MB heap (McpServer-per-request). Lightweight dispatcher: **6,536 req/s**, +1.41MB heap. Production Kubernetes pods grow ~1–2% memory/hour until OOMKill at 1200Mi limit.
+
+    A `StatelessMcpServer` that compiles schemas once and skips per-request infrastructure has been proposed but not shipped.
+
+    ---
+
+    ### Pain 3 — No distributed session management (CRITICAL for multi-pod deployments)
+
+    **Evidence:**
+    - PR #1193 ("feat: Add SessionStore interface for distributed session management") — closed Mar 2026 without merge. Maintainer: "this is an extremely large change that would need design discussion." The PR itself: 667 files changed, +66k lines (bloated by dist inclusion, but the design was sound).
+
+    Sessions live in-memory only. Any multi-pod deployment (Kubernetes, load-balanced Fly/Railway/Render) will fail: requests land on different pods, session not found, client gets 404 → reconnect → repeat. The PR proposed a clean `SessionStore` interface with `RedisSessionStore` and `InMemorySessionStore` implementations. Maintainers want it eventually but won't land it without a proper design process.
+
+    This means: every production stateful MCP server author either (a) pins sticky sessions at the load balancer, (b) rolls their own Redis session layer, or (c) ships single-instance only and lives with the scaling constraint.
+
+    ---
+
+    ### Pain 4 — Process lifecycle and orphan processes (HIGH, stdio transport)
+
+    **Evidence:**
+    - Issue #547 ("Running MCP tools from Docker doesn't properly terminate the container") — closed Nov 2025, spawned downstream cross-refs in 2026 (postgres-mcp#175)
+    - Issue #379 ("fix(stdio): ensure child process is killed on close to prevent orphan processes") — raised Jun 2025
+    - Issue #1564 ("Unhandled 'EPIPE' in 'StdioServerTransport' causes fatal process crash on client disconnect") — closed Mar 2026
+
+    When a client using `StdioClientTransport` disconnects or the process exits, the spawned subprocess is not reliably killed. Docker containers accumulate silently. On macOS with many AI coding agent sessions, developers end up with dozens of zombie Docker containers.
+
+    `StdioClientTransport.close()` calls `this._abortController.abort()` but does not reliably forward SIGTERM through Docker's PID 1 problem. Workaround: `--init` flag on `docker run` (Tini as PID 1). But this is not documented in the SDK or official servers — developers discover it by reading GitHub issues.
+
+    EPIPE crashes occur when a client disconnects mid-response. `StdioServerTransport` does not guard against the broken pipe, crashing the server process entirely.
+
+    ---
+
+    ### Pain 5 — Dangling event listeners after client close (HIGH, stdio)
+
+    **Evidence:**
+    - Issue #780 ("onerror and other listener not removed after client close (stdio)") — open P2 bug as of Jun 2026
+
+    `StdioClientTransport.close()` nulls `this._process` but never removes the `stdout data` listener registered in `start()`. When the subprocess writes to stdout after close (e.g., a shutdown log line), the dangling listener calls `processReadBuffer()` → `JSON.parse()` throws `SyntaxError` → bubbles through `onerror`. The error is confusing because `SyntaxError: JSON Parse error: Unexpected identifier "Shutting"` looks like a protocol bug, not a lifecycle bug.
+
+    Fix confirmed on main (`src/shared/stdio.ts` wraps deserializeMessage in try/catch) but not backported to v1.x as of this writing.
+
+    ---
+
+    ### Pain 6 — No reconnection support by default (MEDIUM-HIGH)
+
+    **Evidence:**
+    - Issue #1162 ("Allow customizable reconnection behavior for non-persistent clients") — P1, closed Mar 2026 via PR #1763 (`reconnectionScheduler` option added to `StreamableHTTPClientTransport`)
+    - Issue #510 ("SSEClientTransport doesn't re-establish lifecycle state on disconnect/reconnect") — closed Oct 2025
+
+    The SDK added `reconnectionScheduler` in late Mar 2026, but it's an advanced API that requires understanding the transport internals. Session recovery on 404 (PR #1718, "fix(client): recover streamable HTTP session on 404 for session-bound requests") is still under discussion.
+
+    For server authors: there's no built-in heartbeat or connection health check. Servers that need to detect dead connections must implement their own ping/timeout logic. fastmcp exposes this as a `ping: { enabled, intervalMs, logLevel }` config option — a direct response to the gap.
+
+    ---
+
+    ### Pain 7 — Auth token propagation across tool calls (MEDIUM)
+
+    **Evidence:**
+    - Issue #1657 ("fix: accumulate OAuth scopes on 401/403 instead of overwriting") — open with changes requested
+    - Issue #1316 ("Support RFC 8252 dynamic loopback port selection for native OAuth clients") — open, needs decision
+    - Issue #2200 ("Implement SEP-2350: Clarify client-side scope accumulation in step-up authorization") — open
+    - Multiple auth-related PRs in the 2240-2272 range on the main branch
+
+    OAuth flows are complex to wire up. The SDK has OAuth 2.1 support but scope accumulation on step-up auth was broken (scopes got overwritten on each 401/403 rather than accumulating). The full OAuth server-side flow requires: discovery endpoint, PKCE, token storage, refresh. Each server reimplements this or skips auth entirely.
+
+    fastmcp's response: built-in `GoogleProvider`, `GitHubProvider`, `AzureProvider`, plus a generic `OAuthProvider` — a direct indicator that auth setup is a common pain point.
+
+    ---
+
+    ### Pain 8 — Singleton background workers across multiple server instances (MEDIUM)
+
+    Not explicitly documented as a GitHub issue, but inferred from the architecture constraint.
+
+    Because `McpServer` must be instantiated per client, any server that needs a shared background worker (rate limiter, DB connection pool, webhook listener, cache warmer) must manage singleton lifecycle separately. The SDK provides no facility for "shared server-level state that persists across client lifecycles." Developers typically use module-level singletons (`let pool: Pool | null = null`), which works in single-process deployments but breaks in stateless/serverless/multi-process setups.
+
+    ---
+
+    ## 2. What the SDK Provides vs What's Clearly Absent
+
+    ### SDK provides (v1.x / early v2)
+    - `McpServer` with tool/resource/prompt registration
+    - `StdioServerTransport`, `StdioClientTransport`
+    - `StreamableHTTPServerTransport`, `WebStandardStreamableHTTPServerTransport`
+    - Legacy `SSEServerTransport` (still supported)
+    - OAuth 2.1 client-side primitives (incomplete on server side)
+    - Schema validation via Zod v4 / Standard Schema
+    - Middleware thin adapters: `@modelcontextprotocol/node`, `@modelcontextprotocol/express`, `@modelcontextprotocol/hono`
+    - Roots protocol support (dynamic directory access)
+    - Tool annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`)
+    - `reconnectionScheduler` option on HTTP client transport (added Mar 2026)
+
+    ### Clearly absent from the SDK
+    - **Factory pattern enforcement** — nothing prevents you from sharing one McpServer across clients; the bug shipped in official examples
+    - **Session store abstraction** — no interface, no Redis implementation, no distributed session recovery
+    - **Singleton/shared-state lifecycle** — no concept of "server-level" vs "session-level" state
+    - **Background worker management** — no facility for workers that outlive individual sessions
+    - **Process cleanup guarantees** — EPIPE crashes, dangling listeners, Docker zombie problem all require workarounds
+    - **Built-in health endpoint** — you add your own HTTP route
+    - **Configurable ping/heartbeat** — must implement yourself
+    - **Structured logging with session/request correlation** — raw `console.error` in all official examples
+    - **StatelessMcpServer** — the high-throughput stateless variant (proposed in #2090, not shipped)
+    - **Per-tool auth / `canAccess` gates** — not in the SDK; fastmcp added this
+    - **Custom HTTP routes alongside MCP routes** — not in SDK; fastmcp added this
+
+    ---
+
+    ## 3. Boilerplate Repeated Across Servers
+
+    ### Pattern A — McpServer factory (every HTTP server)
+
+    Every server that handles concurrent HTTP clients must do this, but the pattern was absent from the SDK examples until March 2026:
+
+    ```typescript
+    // Wrong (official examples shipped this bug until Mar 2026):
+    const server = new McpServer({ name: 'my-server', version: '1.0.0' });
+    app.post('/mcp', async (req, res) => {
+      const transport = new StreamableHTTPServerTransport(...);
+      await server.connect(transport); // CLOBBERS previous client
+    });
+
+    // Correct:
+    function createServer() {
+      const server = new McpServer({ name: 'my-server', version: '1.0.0' });
+      server.registerTool(...);
+      return server;
+    }
+    app.post('/mcp', async (req, res) => {
+      const server = createServer();
+      const transport = new StreamableHTTPServerTransport(...);
+      await server.connect(transport);
+    });
+    ```
+
+    Every HTTP server replicates this pattern and the session management around it.
+
+    ### Pattern B — stdio main() + signal handling
+
+    Every stdio server writes essentially the same 15-line boilerplate:
+
+    ```typescript
+    async function main() {
+      const server = new McpServer({ name, version });
+      // ... register all tools ...
+      const transport = new StdioServerTransport();
+      await server.connect(transport);
+      console.error('Server running on stdio');
+    }
+
+    main().catch((error) => {
+      console.error('Fatal error in main():', error);
+      process.exit(1);
+    });
+    ```
+
+    No signal handling, no graceful shutdown, no cleanup hooks. SIGTERM kills the process mid-response.
+
+    ### Pattern C — env-var auth token passing
+
+    Every server that needs a token (GitHub, Slack, Google, etc.) does exactly this:
+
+    ```typescript
+    const token = process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
+    if (!token) {
+      throw new Error('GITHUB_PERSONAL_ACCESS_TOKEN environment variable is required');
+    }
+    const octokit = new Octokit({ auth: token });
+    ```
+
+    There is no session-aware credential injection. If a multi-tenant server needs per-user tokens, developers must extract them from request headers manually and thread them through every tool handler.
+
+    ### Pattern D — directory/path validation in filesystem servers
+
+    The filesystem server implements 150+ lines of path validation and symlink resolution that any file-touching MCP server needs:
+
+    ```typescript
+    async function validatePath(requestedPath: string): Promise<string> {
+      const absolute = path.isAbsolute(requestedPath)
+        ? path.resolve(requestedPath)
+        : path.resolve(process.cwd(), requestedPath);
+      const realPath = await fs.realpath(absolute).catch(() => absolute);
+      const isAllowed = allowedDirectories.some(dir => realPath.startsWith(dir + path.sep) || realPath === dir);
+      if (!isAllowed) {
+        throw new Error(`Access denied - path outside allowed directories: ${absolute}`);
+      }
+      return realPath;
+    }
+    ```
+
+    ### Pattern E — tool error formatting
+
+    Every server has a variant of this error wrapping:
+
+    ```typescript
+    try {
+      const result = await doThing(args);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      return { content: [{ type: 'text', text: `Error: ${errMsg}` }], isError: true };
+    }
+    ```
+
+    The `isError: true` field exists in the spec but is not enforced by the SDK. Some servers return errors as normal content; others set the flag; there's no standard.
+
+    ---
+
+    ## 4. Proposed Package Scope for `mcp-substrate` / `mcp-runtime`
+
+    ### Core premise
+
+    The SDK gives you bricks. `mcp-substrate` gives you the building — opinionated wiring that handles every pain point above without hiding the SDK underneath.
+
+    Target audience: developers building production stateful MCP servers (HTTP transport, multi-client, possibly multi-pod). Not serverless toy servers — those are already served by fastmcp's stateless mode.
+
+    ### Module 1 — `createMcpApp(config)` — the server factory
+
+    Wraps the McpServer-per-client pattern with correct session lifecycle:
+
+    ```typescript
+    const app = createMcpApp({
+      name: 'my-server',
+      version: '1.0.0',
+      sessionStore: new RedisSessionStore({ url: process.env.REDIS_URL }),
+      // or: sessionStore: new MemorySessionStore() for dev
+      tools: [...],
+      resources: [...],
+    });
+    app.listen(3000);
+    ```
+
+    Internally: allocates a fresh McpServer per transport, maintains session registry in the provided store, handles cleanup on disconnect.
+
+    ### Module 2 — `SessionStore` interface + adapters
+
+    The interface PR #1193 designed but maintainers wouldn't merge:
+
+    ```typescript
+    interface SessionStore {
+      get(sessionId: string): Promise<SessionData | null>;
+      set(sessionId: string, data: SessionData, ttlMs?: number): Promise<void>;
+      delete(sessionId: string): Promise<void>;
+      refresh(sessionId: string, ttlMs: number): Promise<void>;
+    }
+    ```
+
+    Ship: `MemorySessionStore`, `RedisSessionStore` (ioredis), `UpstashSessionStore`.
+
+    ### Module 3 — `withSingleton(key, factory)` — shared background workers
+
+    ```typescript
+    const dbPool = withSingleton('db-pool', () => new Pool({ connectionString: process.env.DATABASE_URL }));
+    const rateLimiter = withSingleton('rate-limiter', () => new RateLimiter({ rpm: 100 }));
+    ```
+
+    Ensures factory runs once per process. Handles cleanup on SIGTERM. Works across multiple tool handler invocations within the same server process.
+
+    ### Module 4 — `defineStdioServer(config)` — stdio with proper lifecycle
+
+    ```typescript
+    defineStdioServer({
+      name: 'my-server',
+      version: '1.0.0',
+      tools: [...],
+      onShutdown: async () => { await cleanup(); },
+    });
+    ```
+
+    Handles: SIGTERM/SIGINT with graceful shutdown, EPIPE protection on stdout, cleanup of event listeners, non-JSON line filtering in the read buffer (backport of the fix from issue #780).
+
+    ### Module 5 — `withAuth(config)` — per-tool and per-session auth
+
+    ```typescript
+    server.addTool({
+      name: 'create-pr',
+      canAccess: async (ctx) => Boolean(ctx.session.get('github_token')),
+      execute: async (args, ctx) => {
+        const token = ctx.session.get('github_token');
+        // ...
+      }
+    });
+    ```
+
+    Supports: env-var tokens (simple), header-extracted tokens (per-request), OAuth 2.1 full flow (with storage). The SDK has OAuth primitives but not this session-aware dispatch layer.
+
+    ### Module 6 — `StatelessHandler` — zero-allocation stateless serving
+
+    The fix for issue #2090: compile schemas once, reuse the handler object across requests, avoid the per-request McpServer construction penalty.
+
+    ```typescript
+    const handler = new StatelessHandler({ tools: [...] });
+    // Express:
+    app.post('/mcp', handler.express());
+    // Hono:
+    app.post('/mcp', handler.hono());
+    // Raw:
+    app.post('/mcp', handler.node());
+    ```
+
+    Benchmark target: match the "lightweight dispatcher" numbers from #2090 (6,536 req/s vs 2,797 req/s for naive approach).
+
+    ### What mcp-substrate does NOT do
+
+    - Hide the MCP SDK — re-export it, let advanced users drop down
+    - Replace fastmcp for simple cases — fastmcp is fine for single-user, stateless, or hobby servers
+    - Handle AI/sampling logic — pure infrastructure layer
+
+    ### Positioning vs fastmcp
+
+    fastmcp targets ease-of-use for any MCP server. `mcp-substrate` targets correctness and production-readiness for stateful multi-client servers:
+
+    | | fastmcp | mcp-substrate |
+    |---|---|---|
+    | Target | Quick setup | Production deployments |
+    | Session store | In-memory only | Pluggable (Redis, Upstash, etc.) |
+    | Multi-pod | No | Yes (via SessionStore) |
+    | Singleton workers | No | Yes (withSingleton) |
+    | Stateless throughput | Stateless mode exists | StatelessHandler (zero-alloc) |
+    | Auth | OAuth providers built-in | Per-session injection layer |
+    | Philosophy | Opinionated framework | Infrastructure primitives |
+
+    ---
+
+    ## 5. Market Size Estimate
+
+    ### npm downloads
+    - `@modelcontextprotocol/sdk`: **154,799,704 downloads in May 2026** (last 30 days as of Jun 2, 2026)
+    - This is one of the fastest-growing npm packages of 2025-2026
+
+    ### GitHub signals
+    - `modelcontextprotocol/typescript-sdk`: **12,600 stars, 1,900 forks** — large community
+    - 252 open issues, 199 open PRs — active development, backlog growing faster than PRs merge
+    - v2 spec slated for Jul 28, 2026 — ecosystem will migrate, new pain points will emerge
+
+    ### Growth trajectory
+    - MCP launched Nov 2024 with Claude Desktop
+    - SDK hit ~100M downloads/month by early 2026
+    - v2 is a breaking change — all servers will need updates; infrastructure libraries land first
+    - The registry at `registry.modelcontextprotocol.io` already lists hundreds of community servers — every one of them is a potential consumer of a runtime package
+
+    ### Comparable package opportunity
+    - `fastmcp` positioned as the Express of MCP — got traction but doesn't solve distributed/production pain points
+    - The pain points in Pain 1-3 above are blocking production deployments, not hobby projects
+    - A package that solves the Redis session store + singleton workers + zero-alloc stateless handler would be directly useful to any team running MCP servers on Kubernetes, Railway, Fly, or Render
+    - Conservative estimate: 5–10% of the server-building subset of SDK users → 1–5k weekly downloads within 6 months of a quality release
+
+    ---
+
+    ## Raw Sources
+
+    - typescript-sdk repo: https://github.com/modelcontextprotocol/typescript-sdk
+    - Issue #961 (McpServer not shareable, not planned): https://github.com/modelcontextprotocol/typescript-sdk/issues/961
+    - Issue #1278 (unclear guidance on sharing): https://github.com/modelcontextprotocol/typescript-sdk/issues/1278
+    - Issue #2090 (memory leak stateless mode): https://github.com/modelcontextprotocol/typescript-sdk/issues/2090
+    - PR #1193 (SessionStore, closed): https://github.com/modelcontextprotocol/typescript-sdk/issues/1193
+    - Issue #547 (Docker orphan containers): https://github.com/modelcontextprotocol/typescript-sdk/issues/547
+    - Issue #780 (dangling listeners): https://github.com/modelcontextprotocol/typescript-sdk/issues/780
+    - Issue #1162 (reconnection, P1): https://github.com/modelcontextprotocol/typescript-sdk/issues/1162
+    - fastmcp: https://github.com/punkpeye/fastmcp
+    - Official servers monorepo: https://github.com/modelcontextprotocol/servers
+    - npm downloads API: https://api.npmjs.org/downloads/point/last-month/@modelcontextprotocol/sdk
+  """
+}

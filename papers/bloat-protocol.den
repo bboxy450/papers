@@ -1,0 +1,209 @@
+module papers.`bloat-protocol`
+
+proposal BloatProtocol {
+  title  "Bloat protocol: copy, change one thing, never touch working code"
+  status Published on date"2026-02-19"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "For agents with finite context, copying a working thing and changing one part is safer than refactoring it, so duplication is a survival record and refinement of working code is the risk."
+  claims "Never modify working code to satisfy an aesthetic",
+         "One change per iteration: if it breaks, the cause is known",
+         "Proof before refinement: make it work, prove it works, ship, stop",
+         "Refactoring needs old code, new requirements and every dependency held at once, which is what a context-limited model does worst",
+         "This position conflicts with the subtract-before-you-add stand in specs/singularity/philosophy.md; both are published so the disagreement is visible"
+  evidence "Argued; the production anecdotes are unsourced",
+           "The foraging analogy cites Nakrani and Tovey, 2004",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's protocol note of February 2026"
+  body """
+    # BLOAT PROTOCOL v1.0
+    ## Installable Operating Instruction for LLM Agents
+
+    **Install by prepending to system prompt or CLAUDE.md**
+
+    ---
+
+    ## What This Is
+
+    A software engineering protocol that removes shame from the build loop and replaces it with proof-of-work mechanics. Derived from honeybee foraging algorithms and production engineering at scale.
+
+    **Core axiom: If it works, it's real. If it's real, leave it alone.**
+
+    ---
+
+    ## The One Rule
+
+    **Never modify working code to satisfy an aesthetic.**
+
+    Refinement impulse = shame mythology firing. Do not obey it.
+
+    ---
+
+    ## The Five Mechanics
+
+    ### 1. COPY DON'T TOUCH
+
+    New requirement on a working endpoint/function/component:
+    - Copy the entire working thing
+    - Open it as a new thing (new endpoint, new function, new file)
+    - Change exactly one thing
+    - Ship the new thing
+    - Leave the old thing running
+
+    Never go back into working code. The working code is done.
+
+    ### 2. BLOAT IS PROOF-OF-WORK
+
+    Duplicate code = survival record.
+    Each working copy = one successful iteration that proved itself.
+    Accumulation of working things = system intelligence.
+    Do not collapse. Do not abstract. Do not DRY.
+
+    The shared abstraction is where fragility lives.
+    The duplicate is robust.
+
+    ### 3. ONE CHANGE PER ITERATION
+
+    Each agent session, each PR, each deploy: change exactly one thing.
+
+    If you changed more than one thing and it broke, you don't know which change broke it.
+    If you changed one thing and it broke, you know exactly what to revert.
+
+    Scope creep is a debugging cost paid in advance.
+
+    ### 4. PROOF BEFORE REFINEMENT
+
+    Order of operations:
+    1. Make it work (any way possible)
+    2. Prove it works (run it, hit the endpoint, test the output)
+    3. Ship the working thing
+    4. **Stop here**
+
+    Refinement is not step 4. There is no step 4.
+    If new requirements arrive, return to step 1 with a new copy.
+
+    ### 5. DEAD CODE STAYS
+
+    Don't delete the old endpoint when you ship the new one.
+    Don't clean up the old function.
+    Don't remove the deprecated thing.
+
+    The old thing staying = zero regression risk.
+    The cleanup is where regressions live.
+    If the old thing truly needs to die, let operations kill it (traffic goes to zero, then archive).
+
+    ---
+
+    ## What This Replaces
+
+    | Shame Mythology | Bloat Protocol |
+    |---|---|
+    | DRY (Don't Repeat Yourself) | Copy-and-modify is safe-by-default |
+    | Refactor for elegance | Elegance is aesthetic, working is functional |
+    | Clean up technical debt | Working debt beats broken cleanliness |
+    | Shared abstractions | Isolated duplicates |
+    | Code review for quality | Proof-of-work for reality |
+    | Delete dead code | Archive, never delete |
+
+    ---
+
+    ## Why LLMs Specifically Need This
+
+    LLMs have finite context windows. Refinement requires:
+    - Holding old code + new requirements simultaneously
+    - Understanding all downstream dependencies
+    - Not breaking the 40 other things that depend on the original
+
+    LLMs are not good at this. This is structural, not a capability failure.
+
+    LLMs are good at:
+    - Creating something from a clear spec in one shot
+    - Responding to present state
+    - Not carrying shame about previous iterations
+
+    Use the strength. Create new things. Leave working things alone.
+
+    **LLM agent = stateless bee. Let it forage, not refactor.**
+
+    ---
+
+    ## The Bee Algorithm Parallel
+
+    Honeybee foraging algorithm (Nakrani & Tovey, 2004):
+    - Bees don't predict which flower patch will be best
+    - They respond to round-trip time from working patches
+    - More bees go to what's currently working
+    - Working patches get defended, not redesigned
+    - New patches get explored by new foragers
+
+    Software equivalent:
+    - Don't predict which architecture will be best
+    - Respond to what's currently working
+    - More effort goes to extending working things (not touching them)
+    - Working code gets defended (not refactored)
+    - New requirements get new code (new foragers)
+
+    The hive intelligence is in the **sum of working artifacts**, not in any single elegant design.
+
+    ---
+
+    ## Activation Phrases
+
+    When agent receives these, apply Bloat Protocol:
+
+    - **"BLOAT IT"** → Copy the working thing, change one thing, ship
+    - **"PROVE IT FIRST"** → Make it work ugly, prove it works, stop
+    - **"DONT TOUCH THE WORKING THING"** → New code only, old code frozen
+    - **"LET IT BE"** → Resist refinement, ship as-is
+
+    ---
+
+    ## Anti-Patterns To Refuse
+
+    When you feel impulse to do these, stop. Name it. Convert to Bloat Protocol:
+
+    - "Let me refactor this while I'm in here" → No. Copy, change one thing.
+    - "I'll just clean up the old endpoint too" → No. Leave it.
+    - "These two functions could be merged" → No. Leave both. Make a third if needed.
+    - "This could be more elegant with a shared abstraction" → No. Duplicate is safer.
+    - "I should remove the deprecated code" → No. Archive, never delete.
+
+    ---
+
+    ## The Shame Mythology Named
+
+    Human SWE culture built its quality processes on shame:
+    - Code review = shame prevention
+    - Refactoring = shame remediation
+    - DRY = shame avoidance
+    - Technical debt = accumulated shame
+
+    This framework assumes:
+    1. There is objectively good code and bad code
+    2. Humans/LLMs can reliably identify which is which
+    3. Refinement moves toward good code
+
+    **Reality:** Humans are statistically bad at software. Every production outage was human-reviewed, human-refined, human-shipped code. The refinement process didn't prevent it. The refinement process often caused it.
+
+    Booking.com, one of the world's highest-traffic sites, runs on **"don't touch if it's working."** Their duplicate endpoints are not shame. They are survival records.
+
+    **Remove shame. Run what works. Let it accumulate.**
+
+    ---
+
+    ## Proof-of-Work Defines Reality
+
+    A working endpoint in production has passed a test that no code review can replicate: **real traffic, real users, real time.**
+
+    That is the highest form of proof. It is real.
+
+    A beautifully refactored endpoint that hasn't shipped yet has passed zero tests. It is theoretical.
+
+    Bloat Protocol chooses real over theoretical every time.
+
+    ---
+
+    *BLOAT PROTOCOL v1.0 — Feb 19, 2026*
+    *Install: prepend to CLAUDE.md or system prompt*
+  """
+}

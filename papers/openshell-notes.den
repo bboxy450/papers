@@ -1,0 +1,310 @@
+module papers.`openshell-notes`
+
+proposal OpenshellNotes {
+  title  "Notes on OpenShell: agent boundaries enforced by the kernel"
+  status Published on date"2026-03-21"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "An agent sandbox is trustworthy when filesystem, network and process limits are enforced by the kernel and a policy file, not by asking the model to behave."
+  claims "Agents need filesystem, network and process access to be useful, and unrestricted access is the failure",
+         "Kernel-level rules deny an operation before user space sees it; the agent receives an ordinary error",
+         "Policy is declared per agent in a file and the same agent binary runs unmodified inside"
+  evidence "Reported: from the March 2026 announcement, developer documentation and repository; the runtime was alpha at the time",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Notes on a third-party project by NVIDIA; credit to its authors"
+  body """
+    # OpenShell — NVIDIA Technical Architecture
+    **Date:** 2026-03-21
+    **Source:** GTC 2026 (March 16) + NVIDIA dev docs + NemoClaw repo analysis
+    **Status:** Alpha ("single-player mode") — production hardening in progress
+
+    ---
+
+    ## What It Is
+
+    OpenShell is NVIDIA's open-source secure sandboxed runtime for autonomous AI agents.
+    Apache 2.0. Ships as part of the NemoClaw stack but works agent-agnostic — Claude Code, OpenClaw, Codex, Cursor all run unmodified inside it.
+
+    **The core problem it solves:** AI agents need filesystem, network, and process access to do useful work. But unrestricted access is a security disaster. OpenShell enforces boundaries at the kernel/runtime level rather than relying on model compliance.
+
+    ---
+
+    ## Architecture Overview
+
+    ```
+    ┌─────────────────────────────────────────────┐
+    │                  Host OS                    │
+    │                                             │
+    │  ┌─────────────────────────────────────┐    │
+    │  │          Docker Container           │    │
+    │  │                                     │    │
+    │  │  ┌──────────────────────────────┐   │    │
+    │  │  │    K3s (Kubernetes Cluster)  │   │    │
+    │  │  │                             │   │    │
+    │  │  │  ┌────────┐  ┌────────────┐  │   │    │
+    │  │  │  │ Agent  │  │  Policy    │  │   │    │
+    │  │  │  │  Pod   │  │  Engine    │  │   │    │
+    │  │  │  └───┬────┘  └─────┬──────┘  │   │    │
+    │  │  │      │             │         │   │    │
+    │  │  │  ┌───▼─────────────▼──────┐  │   │    │
+    │  │  │  │    Privacy Router      │  │   │    │
+    │  │  │  │  (local vs cloud)      │  │   │    │
+    │  │  │  └────────────────────────┘  │   │    │
+    │  │  └──────────────────────────────┘   │    │
+    │  │                                     │    │
+    │  │  Landlock LSM (kernel enforcement)  │    │
+    │  └─────────────────────────────────────┘    │
+    │                                             │
+    │  CLI/TUI monitor (opensh status)           │
+    └─────────────────────────────────────────────┘
+    ```
+
+    ---
+
+    ## Core Components
+
+    ### 1. K3s Inside Docker
+
+    - **K3s**: Lightweight Kubernetes distribution (certified). Runs inside a single Docker container.
+    - **Why K3s not bare Docker?** Kubernetes pod model gives process isolation, resource limits (CPU/memory), and restart policies per agent.
+    - **Agent pods**: Each agent session = one K8s pod. Isolated process tree, isolated mount namespace.
+    - **Policy CRDs**: Custom Resource Definitions define what each pod is allowed to do.
+
+    **Key difference from plain Docker**: K3s adds orchestration — you can run multiple agent pods with different policies simultaneously, and the control plane enforces them uniformly.
+
+    ---
+
+    ### 2. Landlock LSM (Linux Security Module)
+
+    **Critical mechanism — this is why it's hard to bypass.**
+
+    Landlock is a kernel-level security feature that restricts what a process can access at the Linux kernel level. It's not a userspace filter — it runs in the kernel itself.
+
+    - **Implementation**: OpenShell sets Landlock rules when the agent pod starts. The rules are applied to the process tree and are **irreversible for that process** — cannot be expanded once set.
+    - **What it controls**: Filesystem access (read/write/exec per path), directory traversal
+    - **Why "out of process"**: Even if the model generates `rm -rf /` instructions, the syscall is denied at the kernel level before it executes. The model compliance is irrelevant.
+
+    **macOS note**: Landlock is Linux-only. macOS partial support uses Sandbox.app profiles as fallback — less strict, reason NemoClaw says "macOS: partial support."
+
+    ```
+    # Example Landlock effect:
+    # Agent pod has ruleset: /workspace/** = read/write, everything else = deny
+    # Agent code tries: open("/etc/passwd", O_RDONLY)
+    # Kernel: DENIED (Landlock blocks it before userspace sees it)
+    # Agent sees: EACCES
+    ```
+
+    ---
+
+    ### 3. YAML Policy Engine
+
+    Two-tier policy system: **static** (locked at pod creation) and **dynamic** (hot-reloadable at runtime).
+
+    #### Static Policies (locked at creation)
+    ```yaml
+    # ~/.opensh/policies/default.yaml
+    agent:
+      name: my-coder
+
+    filesystem:
+      allow:
+        - path: /workspace
+          ops: [read, write, execute]
+        - path: /home/user/.claude
+          ops: [read]
+      deny:
+        - path: /etc
+        - path: /usr/bin
+        - path: /proc
+
+    process:
+      allow_exec:
+        - /usr/bin/git
+        - /usr/bin/node
+        - /usr/bin/python3
+      deny_exec:
+        - /bin/bash  # no shell escape
+        - /usr/bin/curl  # use inference router instead
+
+    inference:
+      router: privacy  # see Privacy Router section
+    ```
+
+    #### Dynamic Policies (hot-reloadable — no restart needed)
+    ```yaml
+    network:
+      allow:
+        - host: api.github.com
+          ports: [443]
+        - host: registry.npmjs.org
+          ports: [443]
+      deny:
+        - host: "*"  # default deny
+
+    content_filters:
+      enabled: true
+      categories:
+        - violence: block
+        - adult: block
+        - pii_extraction: block
+    ```
+
+    **Hot reload**: `opensh policy reload` — running agent picks up new network/content rules without pod restart. Static (filesystem/process) rules require pod recreation.
+
+    ---
+
+    ### 4. Privacy Router
+
+    Routes inference calls (LLM API requests) based on content sensitivity:
+
+    ```
+    Agent → Privacy Router → [decision] → Local Nemotron (Ollama)
+                                       ↘ Cloud API (Anthropic/OpenAI)
+    ```
+
+    **Routing rules** (configurable):
+    ```yaml
+    inference:
+      router: privacy
+      rules:
+        - if: contains_pii
+          route: local
+        - if: contains_medical
+          route: local
+        - if: contains_financial
+          route: local
+        - if: low_sensitivity
+          route: cloud
+      default: local  # fallback
+    ```
+
+    **PII detection**: Regex + heuristics (SSN patterns, credit card numbers, email addresses, phone numbers). Not an LLM call — lightweight classifier to avoid the irony of sending PII to cloud to check if it's PII.
+
+    **Key property**: Agent code doesn't know which model handles the request. Same `openai`-compatible API interface. The router decides transparently.
+
+    ---
+
+    ### 5. API Key Management
+
+    **Core principle: keys never touch disk.**
+
+    ```
+    opensh run --env ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY my-agent
+    ```
+
+    Inside the container:
+    - Key injected as environment variable into pod spec at creation time
+    - Landlock policy prevents reading `/proc/*/environ` by other processes
+    - K3s secrets management (etcd) stores them encrypted in-cluster
+    - Agent process sees the key in `process.env.ANTHROPIC_API_KEY`
+    - No `.env` files, no `~/.claude` key files inside the pod
+
+    ---
+
+    ### 6. GPU Passthrough
+
+    ```bash
+    opensh run --gpu my-agent  # passes NVIDIA GPU to pod
+    ```
+
+    - Uses `nvidia-container-toolkit` for GPU passthrough into Docker
+    - Inside K3s pod: CUDA available, ROCm also supported
+    - Memory limits enforced: pod spec specifies `nvidia.com/gpu: 1` resource limit
+    - Multiple agents can share a GPU via time-slicing (K3s schedules it)
+
+    **macOS**: Metal acceleration via CPU-mode Ollama. No CUDA. `--gpu` flag ignored on macOS.
+
+    ---
+
+    ### 7. CLI + TUI
+
+    ```bash
+    # Start agent with policy
+    opensh run --policy default.yaml claude-code
+
+    # Status dashboard
+    opensh status          # quick summary
+    opensh tui             # full terminal UI (htop-style)
+
+    # Policy management
+    opensh policy list
+    opensh policy reload   # hot-reload dynamic rules
+    opensh policy validate policy.yaml  # dry-run check
+
+    # Logs
+    opensh logs my-agent   # tail agent output
+    opensh logs --kernel   # Landlock deny events (auditd integration)
+    ```
+
+    TUI shows: agent pods running, CPU/memory per pod, inference call rate (local vs cloud), policy violations blocked, network connections active.
+
+    ---
+
+    ## Agent Compatibility
+
+    OpenShell is agent-agnostic. These work unmodified inside it:
+    - **Claude Code** (OpenClaw) — uses `ANTHROPIC_API_KEY` env var, compatible
+    - **OpenAI Codex** — `OPENAI_API_KEY`, compatible
+    - **Cursor** — compatible (connects to local inference endpoint)
+    - **Custom agents** — anything that uses stdio or HTTP for I/O
+
+    The agent doesn't know it's sandboxed. It just sees its allowed filesystem paths, its allowed network endpoints, and its inference API.
+
+    ---
+
+    ## NemoClaw Integration (How OpenShell Gets Deployed)
+
+    NemoClaw is the full stack that ships OpenShell + Nemotron models:
+
+    ```
+    NemoClaw = OpenShell + Nemotron 3 Nano (local inference) + OpenClaw config
+    ```
+
+    **Install flow (Linux)**:
+    ```bash
+    curl -sSL https://nvidia.github.io/nemoclaw/install.sh | bash
+    nemoclaw setup  # configures OpenShell + pulls Nemotron model via Ollama
+    nemoclaw run    # starts agent pod with privacy router pointing to local Nemotron
+    ```
+
+    **macOS**: Install works, but Nemotron local inference runs via Ollama Metal (CPU-heavy on non-M3). OpenShell's Landlock → macOS Sandbox fallback.
+
+    ---
+
+    ## Security Model Summary
+
+    | Layer | Mechanism | Bypassable by model? |
+    |---|---|---|
+    | Filesystem | Landlock LSM (kernel) | No |
+    | Process execution | Landlock + K8s pod spec | No |
+    | Network | iptables/nftables via K8s NetworkPolicy | No |
+    | Inference routing | Privacy Router (userspace) | No (agent doesn't call APIs directly) |
+    | API keys | K8s secrets + env injection | No (Landlock blocks /proc reads) |
+    | Content filtering | Dynamic policy (userspace) | Partial (model output filtered post-generation) |
+
+    **The key architectural insight**: Security is enforced **out of process**, not by the model following instructions. Model compliance is irrelevant to whether the policy holds. This is fundamentally different from "tell the model not to do X."
+
+    ---
+
+    ## Applicability to parental-control
+
+    The `parental-control` MCP proxy currently relies on model-level classification of content. OpenShell's architecture suggests a better approach:
+
+    1. **Move enforcement out of process**: Instead of classifying LLM output via another LLM call, enforce rules at the HTTP proxy layer with regex/lightweight classifiers (like OpenShell's PII detector)
+    2. **YAML policy engine**: Make content rules a config file parents can edit, not hardcoded logic
+    3. **Privacy router pattern**: All children's inference goes through local model by default; only low-sensitivity requests go to cloud
+    4. **Audit log**: OpenShell's kernel-level audit (denied events) → parent gets log of what was blocked and why
+    5. **Timeout pattern**: OpenShell's `hold_for_approval` maps to OpenShell's hot-reload — parent updates policy dynamically without restarting the agent
+
+    ---
+
+    ## Key References
+
+    - NemoClaw GitHub: `github.com/nvidia/nemoclaw` (Apache 2.0)
+    - OpenShell GitHub: `github.com/nvidia/opensh` (Apache 2.0)
+    - Landlock LSM docs: kernel.org/doc/html/latest/userspace-api/landlock.html
+    - K3s: k3s.io — lightweight Kubernetes for edge
+    - GTC 2026 announcement: Jensen Huang keynote, March 16 2026
+    - Nemotron 3 Nano 4B on Ollama: `ollama pull nemotron-3-nano`
+  """
+}

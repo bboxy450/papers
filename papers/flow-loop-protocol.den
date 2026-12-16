@@ -1,0 +1,613 @@
+module papers.`flow-loop-protocol`
+
+proposal FlowLoopProtocol {
+  title  "Flow and loop: an operating protocol for experiment loops run by agents"
+  status Published on date"2026-03-20"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Loops run unattended on a heartbeat while a periodic human flow session rewrites the loop's program; the task row carries the experiment and an atomic checkout guarantees one worker per experiment."
+  claims "A manager agent and worker agents map onto the loop pattern: the manager holds the program, workers each change one variable",
+         "The heartbeat is the loop clock and the task record is the experiment carrier",
+         "The flow session is where the winning direction is banned to escape a local maximum",
+         "Three files carry a loop: a locked baseline, one editable asset and the program"
+  evidence "Argued from source readings of autoresearch and Paperclip; the protocol was designed, not run at scale",
+           "Theory: [[loop-theory]]. Coordination layer: [[database-as-message-bus]]",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's protocol of March 2026"
+  body """
+    # Flow Management + Loop Management Operational Protocol
+    ## With OpenClaw + Paperclip Orchestration
+
+    > Built from direct source analysis of:
+    > - Karpathy's autoresearch repo (train.py / prepare.py / program.md pattern)
+    > - Paperclip source (SPEC-implementation.md, heartbeat-run.ts, schema)
+    > - OpenClaw architecture (Lobster workflow engine, agentToAgent messaging)
+    > - Cosmic string paper (PUCT tree search + dual feedback signal + negative prompting)
+
+    ---
+
+    ## The Fundamental Pattern (Unchanged Across All Three Systems)
+
+    ```
+    LOCKED ORACLE       ←  immutable reality check, agent cannot touch
+    SEARCH ENGINE       ←  navigates combinatorial variable space
+    CANDIDATE           ←  one specific modification
+    NUMERICAL FEEDBACK  ←  hard reality prunes immediately
+    KEEP OR DISCARD     ←  advance state or reset
+    LOOP                ←  forever, no human required
+    ```
+
+    **The architecture is the intelligence. Not the model.**
+
+    ---
+
+    ## How Paperclip + OpenClaw Map to the Loop Pattern
+
+    Paperclip is the orchestration control plane. OpenClaw agents are the Loop instances.
+
+    ```
+    PAPERCLIP CONCEPT          →  LOOP CONCEPT
+    ─────────────────────────────────────────────────────────
+    Company                    →  The experiment system (one per ICP/market)
+    Company goal               →  Top-level metric target ("2% positive reply rate")
+    Project                    →  One optimization surface (cold email, ads, etc.)
+    Issue (task)               →  Single experiment in flight
+    Agent (Loop Worker)        →  One autonomous Loop instance per channel
+    Agent (Loop Manager)       →  Main orchestrator — reads learning, spawns issues
+    Heartbeat                  →  Agent wakeup trigger — the clock that drives the Loop
+    Atomic checkout            →  Prevents two Loop Workers from running same experiment
+    Activity log               →  Immutable experiment history — the moat
+    Cost budget per agent      →  Spend cap per Loop — prevent runaway
+    reports_to (org tree)      →  Manager → Worker hierarchy for Loop orchestration
+    issues/comments            →  How Manager passes state to Workers and back
+    ```
+
+    ---
+
+    ## Org Structure: Manager + Workers
+
+    **One Manager agent. N Worker agents (one per channel/Loop).**
+
+    ```
+    LOOP MANAGER (Claude Code agent)
+    ├── reads experiment_log across all channels
+    ├── identifies patterns, generates new hypotheses
+    ├── creates issues (tasks) and assigns to Workers
+    ├── detects plateaus, triggers new dimension exploration
+    ├── propagates cross-channel wins via new issues
+    └── reports to: human board (you)
+
+    LOOP WORKERS (OpenClaw agents, one per channel)
+    ├── cold-email-loop
+    ├── ad-creative-loop
+    ├── linkedin-dm-loop
+    ├── youtube-thumbnail-loop
+    └── [etc.]
+
+    Each Worker:
+    ├── wakes on heartbeat (cron-scheduled, every N hours)
+    ├── checks for assigned issues (atomic checkout)
+    ├── runs one experiment (modify template, deploy, wait window)
+    ├── scores against locked metric
+    ├── updates issue with result (keep/discard + score + description)
+    ├── marks issue done
+    └── sleeps until next heartbeat
+    ```
+
+    **Agent config (Paperclip `adapter_config` shape) for a Worker:**
+    ```json
+    {
+      "command": "openclaw",
+      "args": ["--config", "~/.openclaw/agents/cold-email-loop/config.yaml"],
+      "cwd": "/path/to/loop/cold-email",
+      "env": {
+        "PAPERCLIP_API_KEY": "{{secret:paperclip_key}}",
+        "PAPERCLIP_AGENT_ID": "{{agent.id}}",
+        "INSTANTLY_API_KEY": "{{secret:instantly_key}}"
+      },
+      "timeoutSec": 900,
+      "graceSec": 15,
+      "schedule": {
+        "enabled": true,
+        "intervalSec": 3600
+      }
+    }
+    ```
+
+    ---
+
+    ## The Three-File Pattern in Paperclip/OpenClaw Terms
+
+    Karpathy's 3-file structure maps exactly onto Paperclip's agent anatomy:
+
+    | Karpathy | Paperclip/OpenClaw equivalent | Owned by |
+    |----------|-------------------------------|----------|
+    | `prepare.py` — fixed constraints, immutable oracle | `baseline.md` in agent workspace + scoring rule in issue template | NEVER touched by agent |
+    | `train.py` — the thing being optimized | `template.json` — current best asset | Worker agent only |
+    | `program.md` — research org instructions | OpenClaw `SOUL.md` + Paperclip goal/project description | Human iterates |
+
+    **The scoring oracle must live outside the agent's writable scope.**
+    In autoresearch: `evaluate_bpb()` is in `prepare.py` — locked file.
+    In Paperclip: metric definition is in the **issue template** created by Manager, not editable by Worker. Worker can only write score to comment, not redefine what score means.
+
+    ---
+
+    ## Heartbeat as the Loop Clock
+
+    Paperclip's heartbeat is the tick that runs the Loop. Pulled directly from source:
+
+    ```
+    Sources:   timer | assignment | on_demand | automation
+    Triggers:  manual | ping | callback | system
+    ```
+
+    **Worker heartbeat cadence by channel tier:**
+
+    ```
+    TIER 1 — FAST SIGNAL (72h window)
+    cold-email-loop     → heartbeat every 72h (after window closes)
+    linkedin-dm-loop    → heartbeat every 24h
+    yt-thumbnail-loop   → heartbeat every 48h
+    job-posting-loop    → heartbeat every 7d
+
+    TIER 2 — MEDIUM SIGNAL (7d window)
+    ad-creative-loop    → heartbeat every 7d
+    blog-intro-loop     → heartbeat every 14d
+    trial-funnel-loop   → heartbeat every 14d
+
+    TIER 3 — SLOW SIGNAL (30d window)
+    call-script-loop    → heartbeat every 14d (proxied via pipeline data)
+    proposal-loop       → heartbeat every 30d
+    churn-recovery-loop → heartbeat every 30d
+    ```
+
+    **Critical Paperclip rule from spec:**
+    > `maxConcurrentRuns` fixed at 1 for V1. Scheduler skips invocation when an existing run is active.
+
+    This enforces the one-experiment-at-a-time invariant at the infrastructure level. No config needed — Paperclip handles it.
+
+    ---
+
+    ## Issue (Task) as the Experiment Carrier
+
+    Each experiment is a Paperclip **issue**. This is the state currency between Manager and Worker.
+
+    **Issue lifecycle for one Loop experiment:**
+
+    ```
+    1. Manager creates issue:
+       title: "cold-email: test loss-framing opener vs gain-framing"
+       description: [full experiment spec — variable, hypothesis, window, scoring rule]
+       assignee: cold-email-loop worker
+       status: todo
+       goal_id: → links to "2% positive reply rate" goal
+       project_id: → links to "cold outreach" project
+
+    2. Worker heartbeat fires:
+       POST /issues/:issueId/checkout
+       {agentId: worker_id, expectedStatuses: ["todo"]}
+       → atomic checkout, returns 409 if already claimed
+       status: in_progress, started_at: set
+
+    3. Worker runs experiment:
+       - reads current template.json from workspace
+       - generates one variant
+       - deploys to sending infrastructure
+       - waits signal window
+       - scores metric
+
+    4. Worker posts result as comment:
+       {score: 0.018, baseline: 0.012, delta: "+50%", status: "keep",
+        change: "opener: revenue-at-risk framing", commit: "b2c3d4e"}
+
+    5. Worker updates template.json (if keep) or restores (if discard)
+    6. Worker marks issue done, status: done, completed_at: set
+
+    7. Manager next heartbeat reads closed issues, updates learning graph,
+       creates next experiment issues
+    ```
+
+    **Issue hierarchy for sub-experiments (Paperclip supports parent_id):**
+    ```
+    parent: "cold email optimization Q1" (project-level goal issue)
+      child: "experiment: test 5 opener framings"
+        child: "run: revenue-at-risk vs growth-opportunity" (single run)
+        child: "run: question vs statement opener" (single run)
+    ```
+
+    `request_depth` tracks delegation depth — prevents infinite sub-issue spirals.
+
+    ---
+
+    ## The Atomic Checkout Guarantee
+
+    From Paperclip spec (section 10.4.1):
+
+    ```sql
+    UPDATE issues SET
+      assignee_agent_id = :agentId,
+      status = 'in_progress',
+      started_at = now()
+    WHERE id = :issueId
+      AND status IN ('todo', 'backlog', 'blocked')
+      AND (assignee_agent_id IS NULL OR assignee_agent_id = :agentId)
+    ```
+
+    Returns 409 if 0 rows updated.
+
+    **Why this matters for Loops:** If multiple heartbeat instances fire simultaneously (edge case), only one Worker can claim a given experiment. No double-deploys, no duplicate experiments polluting the learning graph.
+
+    ---
+
+    ## Manager Agent: The Flow Proxy
+
+    The Manager is the bridge between human Flow sessions and the autonomous Loop Workers.
+
+    **Manager's program (SOUL.md / loop_program.md):**
+
+    ```markdown
+    # Loop Manager Program
+
+    ## Role
+    You are the orchestration brain for [N] autonomous experiment loops.
+    You do not run experiments. You design them, spawn them, and learn from them.
+
+    ## On Heartbeat Wakeup
+
+    1. INGEST
+       - Read all issues closed since last wakeup (GET /companies/:id/issues?status=done)
+       - Extract: {channel, change, score, baseline, delta, status: keep|discard}
+       - Identify: wins (delta > 20%), failures, plateaus, crashes
+
+    2. DETECT PLATEAU
+       - For each channel: count last 10 experiments
+       - If < 5% improvement over last 10: flag as plateaued
+       - Plateau = need new dimension, not refinement of current one
+
+    3. PROPAGATE WINS
+       - If any channel has win with delta > 30%: test same mechanism in other channels
+       - Create issues for cross-channel tests with note: "propagating from [source channel]"
+
+    4. GENERATE NEXT EXPERIMENTS
+       - For each active channel: create 1 issue (next experiment)
+       - For plateaued channels: create issue with NEW variable dimension (see: negative prompting)
+       - Format: see issue template below
+
+    5. UPDATE LEARNING GRAPH
+       - Append to learning_graph.md: pattern, mechanism, channels tested, confidence
+
+    ## Negative Prompting (Local Maxima Escape)
+    When channel is plateaued:
+    - Read last 10 experiment descriptions for that channel
+    - Identify: what variable dimension has dominated testing?
+    - Explicitly EXCLUDE that dimension in next issue: "Do not test [X]. Test [Y] instead."
+    - Force exploration of untested dimension.
+
+    ## Issue Template
+    title: "[channel]: [variable] - [hypothesis in one line]"
+    description:
+      Variable: [exact element being changed]
+      Hypothesis: [expected direction + mechanism]
+      Current baseline: [metric value]
+      Window: [hours]
+      Scoring rule: [exact metric, locked]
+      Keep if: [threshold]
+      Fast-fail: [early discard signal]
+      DO NOT CHANGE: [locked elements]
+
+    ## NEVER
+    - Redefine the scoring rule
+    - Create more than 1 active experiment per channel simultaneously
+    - Ask the human if you should continue
+    - Stop generating experiments unless budget is exhausted
+    ```
+
+    ---
+
+    ## Budget as the Safety Valve
+
+    Paperclip enforces token budgets per agent. From spec section 13.2:
+
+    > Hard limit: at 100%, set agent status to `paused`, block new checkout/invocation.
+    > Board (you) may override by raising budget or explicitly resuming agent.
+
+    **Loop budget design:**
+    - Each Worker agent: monthly budget sized to expected experiment volume
+    - Manager agent: smaller budget (read/write issues, no heavy inference)
+    - Company total budget: hard ceiling on entire experiment system
+    - Cost events per experiment: logged to `issueId` → full attribution
+
+    This replaces the autoresearch `VRAM` soft constraint. In marketing: spend is the constraint, not memory.
+
+    ---
+
+    ## OpenClaw-Specific: Lobster Workflow for Experiment Execution
+
+    From the dev.to article on OpenClaw multi-agent pipelines, Lobster provides:
+    - Sub-workflow loops with `maxIterations`
+    - `LOBSTER_LOOP_STDOUT`, `LOBSTER_LOOP_JSON`, `LOBSTER_LOOP_ITERATION` env vars
+    - Conditional retry logic based on output inspection
+
+    **Worker experiment workflow (experiment.lobster):**
+
+    ```yaml
+    name: run-experiment
+    steps:
+      - name: read-assignment
+        tool: paperclip.issue.get
+        args: {issueId: "{{env.ISSUE_ID}}"}
+
+      - name: load-current-template
+        tool: file.read
+        args: {path: "template.json"}
+
+      - name: generate-variant
+        tool: llm-task
+        args:
+          prompt: "Given baseline template and experiment spec, generate one variant changing only the specified variable."
+          schema: {variant_template: string, change_description: string}
+
+      - name: deploy
+        tool: sending-platform.send
+        args: {template: "{{steps.generate-variant.variant_template}}"}
+
+      - name: wait-window
+        tool: timer.wait
+        args: {hours: "{{env.WINDOW_HOURS}}"}
+
+      - name: score
+        tool: platform.metrics.get
+        args: {metric: "{{env.METRIC_NAME}}", window_hours: "{{env.WINDOW_HOURS}}"}
+
+      - name: evaluate
+        run: |
+          score = steps.score.value
+          baseline = env.BASELINE_SCORE
+          fast_fail_threshold = env.FAST_FAIL_THRESHOLD
+          keep = score > baseline
+
+      - name: update-template
+        condition: "{{steps.evaluate.keep}}"
+        tool: file.write
+        args: {path: "template.json", content: "{{steps.generate-variant.variant_template}}"}
+
+      - name: git-commit
+        condition: "{{steps.evaluate.keep}}"
+        tool: git.commit
+        args: {message: "keep: {{steps.generate-variant.change_description}} (score: {{steps.score.value}})"}
+
+      - name: git-reset
+        condition: "{{not steps.evaluate.keep}}"
+        tool: git.reset
+        args: {hard: true}
+
+      - name: report-result
+        tool: paperclip.issue.comment
+        args:
+          issueId: "{{env.ISSUE_ID}}"
+          body: |
+            score: {{steps.score.value}}
+            baseline: {{env.BASELINE_SCORE}}
+            delta: {{steps.evaluate.delta_pct}}%
+            status: {{steps.evaluate.keep ? 'keep' : 'discard'}}
+            change: {{steps.generate-variant.change_description}}
+            commit: {{steps.git-commit.hash}}
+
+      - name: close-issue
+        tool: paperclip.issue.update
+        args: {issueId: "{{env.ISSUE_ID}}", status: "done"}
+    ```
+
+    **The key principle from Lobster:** "LLMs do what LLMs are good at: writing variants, analyzing results. Lobster does what code is good at: sequencing, timing, routing, retrying."
+
+    ---
+
+    ## Fast-Fail at Infrastructure Level
+
+    From autoresearch: if `loss > 100`, abort immediately. Don't waste the time budget.
+    From cosmic string paper: 80% of 600 candidates pruned automatically before evaluation completes.
+
+    **Marketing loop fast-fail triggers (in experiment.lobster):**
+
+    ```
+    cold email:
+      After 24h (of 72h window):
+        if sent >= 50 AND replies == 0: discard early, mark crashed
+        if bounce_rate > 10%: discard early, infrastructure problem
+
+    ad creative:
+      After 48h (of 7d window):
+        if impressions >= 1000 AND CTR < (0.5 * baseline_CTR): discard early
+
+    Any channel:
+      if deploy fails: log crash, mark issue done with status:crash, skip to next
+      if template invalid: fix if obvious (typo), skip if fundamentally broken
+    ```
+
+    Fast-fail = more experiments per unit time = faster Loop velocity.
+
+    ---
+
+    ## The Full System Architecture
+
+    ```
+    ┌─────────────────────────────────────────────────────────┐
+    │                   PAPERCLIP CONTROL PLANE               │
+    │                                                         │
+    │  Company: [Your Business]                               │
+    │  Goal: 2% positive reply rate → $500K pipeline delta   │
+    │                                                         │
+    │  ┌──────────────────────────────────────────────────┐   │
+    │  │  LOOP MANAGER (Claude Code agent)               │   │
+    │  │  heartbeat: every 24h                           │   │
+    │  │  - reads all closed issues (experiment results) │   │
+    │  │  - detects patterns + plateaus                  │   │
+    │  │  - creates next experiment issues               │   │
+    │  │  - propagates cross-channel wins               │   │
+    │  │  - updates learning_graph.md                   │   │
+    │  └──────────────────────────────────────────────────┘   │
+    │       ↓ creates issues ↓         ↑ reads results ↑      │
+    │  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐    │
+    │  │ cold-email   │ │ ad-creative  │ │ linkedin-dm  │    │
+    │  │ -loop Worker │ │ -loop Worker │ │ -loop Worker │    │
+    │  │ heartbeat:   │ │ heartbeat:   │ │ heartbeat:   │    │
+    │  │ 72h          │ │ 7d           │ │ 24h          │    │
+    │  │              │ │              │ │              │    │
+    │  │ OpenClaw     │ │ OpenClaw     │ │ OpenClaw     │    │
+    │  │ +Lobster     │ │ +Lobster     │ │ +Lobster     │    │
+    │  └──────────────┘ └──────────────┘ └──────────────┘    │
+    │       ↕                 ↕                 ↕             │
+    │  template.json    template.json    template.json        │
+    │  (git-tracked)    (git-tracked)    (git-tracked)        │
+    │                                                         │
+    │  Activity log: immutable experiment history (the moat)  │
+    │  Budgets: per-agent hard caps                           │
+    │  Approvals: human board gates on strategy changes       │
+    └─────────────────────────────────────────────────────────┘
+             ↑
+        HUMAN BOARD
+        - reads dashboard (mobile)
+        - approves strategy changes
+        - triggers Flow sessions
+        - adjusts budgets
+        - reviews learning_graph.md
+    ```
+
+    ---
+
+    ## Human Board Role (You)
+
+    Paperclip makes you the **board**, not the operator. From spec section 12.3:
+
+    > Board can at any time:
+    > - pause/resume/terminate any agent
+    > - reassign or cancel any task
+    > - edit budgets and limits
+    > - approve/reject/cancel pending approvals
+
+    **What you actually do:**
+    - Set company goal (once)
+    - Approve Manager's initial strategy proposal (CEO strategy approval flow)
+    - Review dashboard on mobile — agent status, experiment counts, spend
+    - Trigger Flow sessions when you want to inject new directions
+    - Approve any strategy shifts the Manager flags for your review
+    - Adjust budgets as loops prove ROI
+
+    **What you don't do:**
+    - Write experiments
+    - Monitor sending
+    - Analyze results
+    - Generate hypotheses (unless in Flow session)
+
+    The Manager does that. You do it better in Flow sessions when you want to.
+
+    ---
+
+    ## Flow Session → Manager Update Protocol
+
+    When you have a Flow session (60-75 min of divergent human thinking):
+
+    **Output format:**
+    ```markdown
+    # Flow Session [DATE]
+
+    ## Patterns Observed
+    [What the learning_graph.md showed]
+
+    ## New Hypotheses
+    1. Channel: [X] | Variable: [Y] | Direction: [Z] | Mechanism: [why this might work]
+    2. ...
+
+    ## Cross-Channel Connections
+    - [Win from channel A] → test in [channel B, C]
+
+    ## Dimension Expansion (for plateaued channels)
+    - cold-email: STOP testing opener length. Start testing: send timing (morning vs afternoon)
+    - ad-creative: STOP testing headlines. Start testing: visual format (static vs carousel)
+
+    ## Manager Instructions
+    [Update Manager's SOUL.md / loop_program.md with above]
+    ```
+
+    Flow output → updates Manager's program → Manager creates new experiment issues → Workers execute autonomously.
+
+    You don't write to Workers directly. Everything flows through the Manager.
+
+    ---
+
+    ## Learning Graph as Moat
+
+    Every closed issue with result = one row in `experiment_log.tsv`.
+    Every `git commit` on a Worker's `template.json` branch = one proven improvement.
+
+    After 2,000 experiments across 17 channels over 12 months:
+
+    - Manager's program (SOUL.md v47) encodes institutional knowledge trained on your specific ICP
+    - `template.json` on each channel is the cumulative result of every improvement found
+    - `experiment_log.tsv` is the proof-of-work: 2,000 data points on what resonates with your buyers
+    - Paperclip `activity_log` is the immutable audit trail
+
+    **A competitor starting fresh with identical tools starts from zero.**
+
+    This is not a technology moat. It's a **time-in-market moat** — only acquirable by running the loop.
+
+    ---
+
+    ## Setup Sequence
+
+    **Day 1: Infrastructure**
+    ```
+    1. Deploy Paperclip (npx paperclipai onboard --yes)
+    2. Create company in Paperclip UI
+    3. Set company goal: "[metric] target"
+    4. Create project per channel
+    5. Write baseline.md per channel (ICP, constraints, red lines)
+    6. Write initial template.json per channel (current best asset)
+    7. Write Manager SOUL.md / loop_program.md
+    ```
+
+    **Day 2: First Loop**
+    ```
+    8. Create Manager agent in Paperclip
+       - adapter: claude_local or claude_code
+       - heartbeat: every 24h
+       - budget: $100/month
+    9. Create first Worker agent (fastest signal channel first)
+       - adapter: openclaw
+       - heartbeat: every 72h
+       - budget: $50/month
+    10. Approve Manager strategy (CEO strategy approval flow)
+    11. Manager creates first experiment issue on wakeup
+    12. Worker claims, runs, reports
+    13. You wake up to first result
+    ```
+
+    **Week 2: Scale**
+    ```
+    14. Add Workers for next 2-3 channels
+    15. Manager now manages multiple parallel loops
+    16. Review learning_graph.md weekly
+    17. Flow session when any channel plateaus or shows anomaly
+    ```
+
+    **Month 3: Full velocity**
+    ```
+    18. 10-17 parallel loops running
+    19. Manager propagating cross-channel wins automatically
+    20. Learning graph accumulating at 100+ experiments/month
+    21. loop_program.md at v10+ with accumulated ICP intelligence
+    ```
+
+    ---
+
+    ## What This Is, Mechanically
+
+    Not campaign management. Not A/B testing. Not automation.
+
+    **Evolutionary pressure on one variable at a time, across N channels simultaneously, with cumulative wins stacked in git, orchestrated by Paperclip, workers running as OpenClaw agents, Manager synthesizing learning and spawning next generation of experiments, forever.**
+
+    The Loops never stop. The learning compounds. The moat deepens daily.
+
+    Human input: Flow sessions when you have new ideas. Board approval for strategy changes. That's it.
+  """
+}

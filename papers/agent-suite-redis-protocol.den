@@ -1,0 +1,544 @@
+module papers.`agent-suite-redis-protocol`
+
+proposal AgentSuiteRedisProtocol {
+  title  "One key-value store as the nervous system of an agent suite: a key and channel protocol"
+  status Published on date"2026-05-24"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "A coordinator, a job runner and a dashboard stay decoupled when every piece of shared state has one named key, one writer and a stated lifetime in a single store."
+  claims "Every key sits under one prefix with a namespace per project",
+         "Each key has one owning writer; readers never write",
+         "Chat logs, job state, notifications and schedules are separate key families with stated expiry",
+         "An earlier audit found channels nobody subscribed to and keys nobody wrote; a written protocol is how that is caught"
+  evidence "Observed by the author: specified from the three components' source in May 2026",
+           "Body is the source document with private paths and account names replaced; it was scanned, not line-edited"
+  origin "Adapted from the author's protocol specification, version 1.0"
+  body """
+    ---
+    title: CC Suite — Redis Communication Protocol
+    date: 2026-05-24
+    tags: [agent-suite, redis, protocol, architecture, job-runner, chat-bridge, dashboard]
+    type: reference
+    ---
+
+    # CC Suite — Redis Communication Protocol
+
+    **Version:** 1.0  
+    **Components:** `job-runner` · `chat-bridge` · `dashboard`  
+    **Redis DB:** `REDIS_DB` env var (default 0)  
+    **Namespace:** `OURO_NAMESPACE` env var (default: current git repo slug)
+
+    This document is the authoritative source of truth for all Redis keys, streams, pub/sub channels, and data formats shared between the three components. Any change to the protocol MUST update this document first.
+
+    ---
+
+    ## 1. Component Roles
+
+    | Component | Role | Produces | Consumes |
+    |-----------|------|----------|----------|
+    | **job-runner** | Execution layer — spawns agents, manages job lifecycle, runs coordinator | Job events, notifications, chat outgoing, pub/sub done signals | Chat incoming (for meta-agents) |
+    | **chat-bridge** | Transport layer — Telegram ↔ Claude bridge, notification router | Chat log, chat incoming (from UI), meta-agent input | Notifications, chat outgoing, meta-agent status |
+    | **dashboard** | Visibility layer — web dashboard | Chat incoming (UI messages) | Job data (via MCP), chat log, chat outgoing, notifications |
+
+    ---
+
+    ## 2. Key Namespace Convention
+
+    All keys are prefixed with `ar:`. Namespace-scoped keys use the namespace slug derived from `OURO_NAMESPACE` or the current git repo path.
+
+    **Namespace slug derivation:**
+    ```
+    ~/the project  →  the project
+    job-runner  →  job-runner
+    ```
+
+    ---
+
+    ## 3. Redis Key Registry
+
+    ### 3.1 Job State
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:job:{job_id}` | String (JSON) | 7d | job-runner | `JobRecord` |
+    | `ar:job:{job_id}:output` | List | 7d | job-runner | `string[]` — one line per entry, RPUSH |
+    | `ar:job:{job_id}:input` | List | none | job-runner | `string[]` — stdin messages, LPUSH/RPOP |
+    | `ar:job:{job_id}:signal` | String | none | job-runner | `"wake"` — triggers sleeping job |
+    | `ar:jobs:{namespace}` | Set | none | job-runner | `string[]` — job ID set |
+
+    **JobRecord shape:**
+    ```typescript
+    {
+      id: string;
+      repoUrl: string;
+      task: string;
+      status: 'pending' | 'cloning' | 'running' | 'done' | 'failed' | 'cancelled' | 'sleeping' | 'pending_approval' | 'interrupted';
+      output: string[];
+      exitCode: number | null;
+      error: string | null;
+      score: number | null;           // 0.0–1.0, parsed from AGENT_SCORE: in output
+      costUsd: number | null;
+      startedAt: string | null;       // ISO
+      finishedAt: string | null;      // ISO
+      createdAt: string;              // ISO
+      timedOut: boolean;
+      sessionIdAfter: string | null;  // Claude session ID after job completes
+      dependsOn: string[];            // job IDs that must complete first
+    }
+    ```
+
+    ### 3.2 Event Stream
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:event-stream` | Stream | none | job-runner | `JobEvent` entries |
+    | `ar:coordinator:last-id:{namespace}` | String | none | job-runner | Stream cursor (last processed ID) |
+    | `ar:coordinator:plan:{job_id}` | String (JSON) | 7d | job-runner | `CoordinatorPlan` |
+
+    **JobEvent shape (fields in XADD):**
+    ```
+    jobId     string
+    status    string  (done | failed | cancelled)
+    title     string  (first 80 chars of task)
+    repoUrl   string
+    score     string  (float as string, or "")
+    timestamp string  (ISO)
+    ```
+
+    **Rule:** job-runner is the ONLY writer to `ar:event-stream`. All readers use XREAD, never XADD.
+
+    ### 3.3 Pub/Sub — Job Completion
+
+    | Channel | Owner | Shape | Consumers |
+    |---------|-------|-------|-----------|
+    | `ar:job:done:{job_id}` | job-runner | `{ job_id, status, score }` (JSON) | job-runner (wait_for_job), swarm fan-in |
+
+    **Rule:** One-shot publish on terminal state (done/failed/cancelled). Not persistent. Consumers must subscribe BEFORE the job can complete or they will miss it. Use `ar:job:{id}` polling as fallback.
+
+    ### 3.4 Notifications
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:notify:{namespace}` | Pub/Sub channel | live | job-runner | `NotificationPayload` (JSON or plain string) |
+    | `ar:notify-log:{namespace}` | List | none | job-runner | `string[]` — last 100, LPUSH + LTRIM |
+
+    **NotificationPayload shape:**
+    ```typescript
+    {
+      text: string;           // human-readable message
+      driver?: string;        // e.g. "claude"
+      model?: string;         // e.g. "claude-sonnet-4-6"
+      cost?: number;          // USD
+    }
+    // OR plain string (legacy — all new code uses JSON)
+    ```
+
+    **Rule:** Notifications are delivered BOTH to the pub/sub channel (live) AND the log list (persistent). Any consumer that needs notification history must read `ar:notify-log:{namespace}`. Live consumers subscribe to the channel.
+
+    ### 3.5 Chat Bridge
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:chat:log:{namespace}` | List | none | chat-bridge | `ChatMessage` (JSON), LPUSH + LTRIM 499 |
+    | `ar:chat:outgoing:{namespace}` | Pub/Sub channel | live | chat-bridge, job-runner (meta-agent stdout) | `ChatMessage` (JSON) |
+    | `ar:chat:incoming:{namespace}` | Pub/Sub channel | live | dashboard | `ChatMessage` (JSON) |
+
+    **ChatMessage shape:**
+    ```typescript
+    {
+      id: string;              // UUID
+      source: 'telegram' | 'ui' | 'claude' | 'chat-bridge';
+      role: 'user' | 'assistant' | 'tool';
+      content: string;
+      timestamp: string;       // ISO
+      chatId: number;          // Telegram chat ID
+    }
+    ```
+
+    **Rule:** Every message in BOTH directions (user → Claude, Claude → user) MUST be written to `ar:chat:log:{namespace}` AND published to `ar:chat:outgoing:{namespace}`. The log is the source of truth. The pub/sub is for live consumers only.
+
+    **Direction conventions:**
+    - `source: "telegram"` + `role: "user"` — message from Telegram user
+    - `source: "chat-bridge"` + `role: "assistant"` — Claude response routed via chat-bridge
+    - `source: "ui"` + `role: "user"` — message from dashboard web interface
+    - `source: "claude"` + `role: "assistant"` — meta-agent stdout (raw streaming)
+
+    ### 3.6 Meta-Agents
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:meta:{namespace}` | String (JSON) | none | job-runner | `MetaAgentInfo` |
+    | `ar:meta-agent:status:{namespace}` | String (JSON) | 7d | job-runner | `MetaAgentStatus` |
+    | `ar:meta:{namespace}:input` | List | none | chat-bridge, dashboard | `string[]` — messages to send to meta-agent, RPUSH |
+    | `ar:meta:agents:index` | Set | none | job-runner | `string[]` — active namespace set |
+
+    **MetaAgentStatus shape:**
+    ```typescript
+    {
+      status: 'running' | 'idle' | 'stopped';
+      currentTool: string | null;
+      isTyping: boolean;
+      lastMessage: string;    // ISO
+      turnCount: number;
+      namespace: string;
+    }
+    ```
+
+    **Rule:** `ar:meta:{namespace}:input` is a queue — chat-bridge and dashboard RPUSH messages, job-runner LPOP/drains every 3s. No direct pub/sub — polling only.
+
+    ### 3.7 Profiles, Plans, Learnings, Crons
+
+    | Key | Type | TTL | Owner |
+    |-----|------|-----|-------|
+    | `ar:profile:{name}` | String (JSON) | none | job-runner |
+    | `ar:profiles:index` | Set | none | job-runner |
+    | `ar:plan:{plan_id}` | String (JSON) | 30d | job-runner |
+    | `ar:learnings:{repo_key}` | List | 90d | job-runner |
+    | `ar:cron:{cron_id}` | String (JSON) | none | job-runner |
+    | `ar:cron:index` | Set | none | job-runner |
+
+    **Rule:** These keys are job-runner-internal. chat-bridge and dashboard read them only via MCP tool calls — never direct Redis access.
+
+    ### 3.8 Swarm (new — v0.15.17+)
+
+    | Key | Type | TTL | Owner | Shape |
+    |-----|------|-----|-------|-------|
+    | `ar:swarm:{swarm_id}` | String (JSON) | 7d | job-runner | `SwarmRecord` |
+    | `ar:swarm:index` | Set | none | job-runner | `string[]` — swarm ID set |
+
+    **SwarmRecord shape:**
+    ```typescript
+    {
+      swarm_id: string;
+      goal: string;
+      status: 'running_subs' | 'synthesizing' | 'done' | 'failed';
+      sub_job_ids: string[];
+      synthesis_job_id?: string;
+      sub_jobs_done: number;
+      sub_jobs_failed: number;
+      created_at: string;       // ISO
+      completed_at?: string;    // ISO
+    }
+    ```
+
+    ---
+
+    ## 4. Communication Standards
+
+    ### 4.1 Serialization
+
+    - **ALL values stored in Redis are JSON strings** unless the value is a primitive (cursor IDs, heartbeat strings).
+    - **Dates are ISO 8601 strings** — `new Date().toISOString()`. Never Unix timestamps in stored records.
+    - **All keys use snake_case field names** in JSON payloads.
+    - **Numbers serialized as numbers** in JSON — not strings — except where explicitly noted (event stream field values are all strings per XADD requirement).
+
+    ### 4.2 Stream Consumer Groups
+
+    Every service that reads a stream MUST use a consumer group, never raw XREAD. This ensures:
+    1. Messages are only processed once per service
+    2. Crash recovery (unacked messages re-delivered)
+    3. Consumer lag is observable
+
+    **Consumer group naming convention:** `{service-name}` — e.g. `"coordinator"`, `"classifier"`, `"messenger"`.
+
+    **Group creation:** Idempotent — use `XGROUP CREATE ... MKSTREAM` with catch on `BUSYGROUP` error.
+
+    **Ack discipline:** Every consumed message MUST be ACKed after successful processing. Failed processing: do NOT ack (message will be re-delivered after PEL timeout).
+
+    ### 4.3 Pub/Sub vs Polling
+
+    | Pattern | When to use |
+    |---------|-------------|
+    | **Pub/Sub** | Live consumers that can tolerate missed messages (UI, notifications, streaming output) |
+    | **Redis List (LPOP poll)** | Durable queues where no message can be lost (meta-agent input, job stdin) |
+    | **Redis Stream** | Ordered event log with consumer group guarantees (job events, OF streams) |
+    | **String + TTL** | Heartbeats, ephemeral state, one-shot signals |
+
+    **Rule:** Never use pub/sub for anything that cannot be missed. Use a List or Stream instead.
+
+    ### 4.4 TTL Policy
+
+    | Data class | TTL |
+    |------------|-----|
+    | Job records + output | 7 days |
+    | Coordinator plans | 7 days |
+    | Swarm records | 7 days |
+    | Profile + cron | None (permanent) |
+    | Learnings | 90 days |
+    | Plans | 30 days |
+    | Heartbeats | 30 seconds (SETEX) |
+    | Notification log | None (capped at 100 via LTRIM) |
+    | Chat log | None (capped at 500 via LTRIM) |
+
+    ### 4.5 MCP Boundary Rule
+
+    **chat-bridge and dashboard MUST access job-runner-managed data through MCP tools, not direct Redis.**
+
+    Exceptions (direct Redis allowed):
+    - Reading `ar:chat:log:{namespace}` — chat history for UI display
+    - Reading `ar:notify-log:{namespace}` — notification history
+    - Subscribing to `ar:chat:outgoing:{namespace}` — live message streaming
+    - Subscribing to `ar:notify:{namespace}` — live notification streaming
+    - Reading `ar:meta-agent:status:{namespace}` — meta-agent live status display
+    - Writing `ar:meta:{namespace}:input` — sending messages to meta-agents
+    - Writing `ar:chat:incoming:{namespace}` — UI-originated messages to Claude
+
+    Everything else — job data, profiles, plans, scores, learnings — goes through MCP.
+
+    ### 4.6 Error Handling
+
+    - Redis connection loss: exponential backoff, max 30s, log every retry
+    - Stream consumer errors: log + continue (never crash the daemon on a single bad message)
+    - JSON parse errors: log the raw value, skip the message, ack it (poison pill protection)
+    - Pub/sub disconnection: resubscribe on reconnect (ioredis handles this automatically)
+
+    ---
+
+    ## 5. Data Flow Diagrams
+
+    ### 5.1 Job Lifecycle
+
+    ```
+    chat-bridge (user message)
+      │ sendPrompt() to Claude subprocess
+      │
+      Claude Code (in chat-bridge process)
+      │ calls MCP tools via job-runner subprocess
+      │
+      job-runner (spawn_agent)
+      │ ar:job:{id} = JobRecord (pending)
+      │ ar:jobs:{ns} SADD job_id
+      │
+      job-runner (run job)
+      │ ar:job:{id} = status:running
+      │ ar:job:{id}:output RPUSH lines
+      │
+      job-runner (job done)
+      │ ar:job:{id} = status:done, score
+      │ ar:event-stream XADD JobEvent
+      │ ar:job:done:{id} PUBLISH { job_id, status, score }
+      │
+      job-runner (Coordinator, reads event-stream)
+      │ ar:notify:{ns} PUBLISH NotificationPayload
+      │ ar:notify-log:{ns} LPUSH notification
+      │
+      chat-bridge (Notifier, subscribes to ar:notify:{ns})
+      │ formats → sends to Telegram
+      │
+      dashboard (polls ar:notify-log:{ns})
+        renders in notification panel
+    ```
+
+    ### 5.2 Chat Bridge (Telegram → Web UI)
+
+    ```
+    Telegram message
+      │
+      chat-bridge (handleTelegram)
+      │ ar:chat:log:{ns} LPUSH ChatMessage (role:user, source:telegram)
+      │ ar:chat:outgoing:{ns} PUBLISH ChatMessage
+      │
+      dashboard (subscribes to ar:chat:outgoing:{ns})
+        renders in chat panel
+
+    Claude response
+      │
+      chat-bridge (flushPending)
+      │ ar:chat:log:{ns} LPUSH ChatMessage (role:assistant, source:chat-bridge)
+      │ ar:chat:outgoing:{ns} PUBLISH ChatMessage
+      │
+      dashboard
+        renders in chat panel
+    ```
+
+    ### 5.3 Chat Bridge (Web UI → Claude)
+
+    ```
+    dashboard (user types in web chat)
+      │ ar:chat:incoming:{ns} PUBLISH ChatMessage (role:user, source:ui)
+      │
+      chat-bridge (Notifier, subscribes to ar:chat:incoming:{ns})
+      │ echoes to Telegram (for sync)
+      │ feeds into Claude session via session.claude.sendPrompt()
+      │
+      Claude processes, responds via normal chat bridge flow above
+    ```
+
+    ---
+
+    ## 6. Protocol Versioning
+
+    This document lives at `research/agent-suite-redis-protocol.md` in the `the project` repo.
+
+    When a breaking change is made to any key schema or channel:
+    1. Update this document first (version bump in frontmatter)
+    2. Annotate old shape as deprecated with migration path
+    3. Both old and new shapes must be supported during transition window
+    4. All three components must be updated in the same release cycle
+
+    **Current version: 1.0** — baseline protocol documentation.
+
+    ---
+
+    ## 7. Timing & Ordering Requirements
+
+    ### 7.1 Startup Order
+
+    Services MUST start in this order or tolerate the dependency not being ready yet:
+
+    ```
+    1. Redis                    (everything depends on this)
+    2. job-runner                 (MCP server must be up before chat-bridge can call tools)
+    3. chat-bridge                    (bot must be running before users can send messages)
+    4. dashboard              (display layer — can start any time after Redis)
+    ```
+
+    **chat-bridge startup dependency on job-runner:** chat-bridge spawns job-runner as a subprocess on demand (JSON-RPC). It does NOT require job-runner to be a persistent server. job-runner starts fresh per tool call. This means chat-bridge does NOT block on job-runner at startup.
+
+    **Rule:** Each service must implement retry logic on Redis connection failure. Do not crash on first connection error — retry with exponential backoff up to 30s.
+
+    ### 7.2 Event Ordering Guarantees
+
+    | Channel | Ordering guarantee |
+    |---------|-------------------|
+    | `ar:event-stream` (Redis Stream) | Strict FIFO within stream. Consumer groups preserve order per partition. |
+    | `ar:job:{id}:output` (Redis List) | Strict FIFO (RPUSH/LRANGE). Output lines always in emission order. |
+    | `ar:chat:log:{namespace}` (Redis List) | LIFO — newest first (LPUSH). UI must reverse when displaying chronologically. |
+    | `ar:notify-log:{namespace}` (Redis List) | LIFO — newest first (LPUSH). |
+    | Pub/Sub channels | Best-effort, no ordering guarantee, no persistence. |
+
+    **Critical:** `ar:chat:log` stores messages LIFO (LPUSH) but represents a chronological conversation. Always read with LRANGE 0 N and reverse before rendering.
+
+    ### 7.3 Job Lifecycle Timing
+
+    These timing windows are contractual — anything outside them is a bug:
+
+    | Transition | Expected window | Action if exceeded |
+    |------------|----------------|-------------------|
+    | `spawn_agent` call → status `pending` | < 500ms | Log warning |
+    | `pending` → `cloning` | < depends_on resolution + 3s tick | N/A (expected wait) |
+    | `cloning` → `running` | < 30s (git clone timeout) | Fail with clone error |
+    | `running` → `done`/`failed` | 0 to `timeout_minutes` (default 120min) | SIGTERM → 10s → kill → SIGKILL |
+    | `done` → pub/sub notification on `ar:job:done:{id}` | < 100ms | Race condition risk |
+    | `done` → notification on `ar:notify:{ns}` | < 2s (coordinator poll interval) | Acceptable delay |
+    | Notification → Telegram delivery | < 1s (network dependent) | Retry |
+
+    **The coordinator poll gap:** The coordinator polls `ar:event-stream` every 2 seconds. This means notification delivery to Telegram has an inherent 0–2s lag after job completion. This is by design — not a bug.
+
+    ### 7.4 Chat Message Timing
+
+    ```
+    User sends Telegram message
+      T+0ms    chat-bridge receives message
+      T+5ms    ChatMessage written to ar:chat:log (LPUSH)
+      T+5ms    ChatMessage published to ar:chat:outgoing (PUBLISH)
+      T+10ms   dashboard receives via subscription, renders
+      T+10ms   Claude subprocess receives message via stdin
+
+    Claude starts responding (streaming)
+      T+Xms    First text chunk arrives in chat-bridge
+      T+Xms    flushTimer set (800ms debounce)
+      T+X+800ms  flushPending() fires if no more chunks
+      T+X+800ms  Response written to ar:chat:log
+      T+X+800ms  Response published to ar:chat:outgoing
+      T+X+900ms  Telegram message sent to user
+      T+X+900ms  dashboard renders response
+    ```
+
+    **The 800ms debounce:** flushPending has FLUSH_DELAY_MS=800ms. Every new streaming chunk resets the timer. For long responses, the user sees nothing until 800ms after the last chunk. This is intentional — avoids Telegram rate limits from rapid small messages.
+
+    **Implication:** The dashboard will see the response at roughly the same time as Telegram. Neither has priority.
+
+    ### 7.5 Meta-Agent Input Queue Timing
+
+    ```
+    dashboard sends message to meta-agent
+      T+0ms    RPUSH to ar:meta:{ns}:input
+
+    job-runner (meta-agent drain loop, polls every 3s)
+      T+0-3000ms  LPOP detects message
+      T+3000ms max  Message fed to Claude subprocess stdin
+
+    Claude processes and responds (variable)
+      T+N       Response chunks published to ar:chat:outgoing:{ns}
+
+    chat-bridge Notifier (subscribes to ar:chat:outgoing:*)
+      T+N+<10ms  Receives, buffers per namespace
+      T+N+1500ms max  flushMetaAgentBuffer fires (1.5s silence)
+      T+N+1500ms  Forwarded to Telegram
+    ```
+
+    **Known issue:** The 3s poll + 1.5s buffer means meta-agent responses have up to 4.5s latency from input to Telegram delivery. This is a known tradeoff — not a bug.
+
+    ### 7.6 Dependency Resolution Timing
+
+    `depends_on` jobs are checked by the JobManager tick loop every 3 seconds. The ordering guarantee:
+
+    ```
+    Job A spawned (depends_on: [B, C])
+      → Status: pending (blocked)
+
+    Job B completes
+      → B publishes to ar:job:done:B
+      → B writes to ar:event-stream
+      → Tick fires within 3s: checks B done? Yes. C done? No. → still blocked.
+
+    Job C completes
+      → Same flow
+      → Next tick: B done? Yes. C done? Yes. → promote A → status: cloning
+
+    Max latency from last dependency completing to A starting: 3s (tick interval) + clone time
+    ```
+
+    **Rule:** Never assume a job starts immediately after its dependencies complete. Design for up to 5s delay (3s tick + margin).
+
+    ### 7.7 Token Rotation Timing
+
+    When a Claude session hits a rate limit:
+
+    ```
+    T+0       "extra usage" / "rate limit" detected in Claude output
+    T+0       sleepRequested = true, rotateToken() called
+    T+0       status = sleeping, sleepUntil set
+    T+0       Redis signal key ar:job:{id}:signal polled every 30s
+    T+0       OR scheduleWake() setTimeout set to (resetTime - now)
+
+    T+resetTime  Wake fires → new token in env → claude subprocess restarted
+                 Previous session context PRESERVED via --continue + sessionId
+    ```
+
+    **chat-bridge parallel:** chat-bridge has its own token pool (`CLAUDE_CODE_OAUTH_TOKENS`) rotating independently from job-runner's pool. The two rotation systems do NOT coordinate. A token exhausted in chat-bridge will NOT be rotated in job-runner jobs and vice versa.
+
+    ### 7.8 Stream Consumer Lag
+
+    Consumer lag = age of the oldest unacknowledged message in the PEL (Pending Entry List).
+
+    Acceptable lag thresholds:
+    | Consumer | Max acceptable lag | Action |
+    |----------|-------------------|--------|
+    | `coordinator` on `ar:event-stream` | 10 seconds | Log warning |
+    | `classifier` on `of:messages` | 30 seconds | Log warning |
+    | `messenger` on `of:messages` | 60 seconds | Log warning |
+    | `sender` on `of:outbound` | 5 minutes | Alert |
+    | `supervisor` on all streams | 2 minutes | Internal only (observer) |
+
+    **Lag monitoring:** The OF supervisor exposes lag per stream via `GET /state`. The agent-suite has no equivalent yet — `get_pubsub_status` exists but is debug-only.
+
+    ---
+
+    ## 8. Audit Checklist
+
+    Use this when reviewing any of the three repos for protocol compliance:
+
+    - [ ] All Redis access through ioredis, no other Redis client
+    - [ ] All stream reads use consumer groups (XREADGROUP), never raw XREAD
+    - [ ] All stored JSON values match the documented shapes
+    - [ ] All dates are ISO strings
+    - [ ] No direct Redis access to job-runner-managed keys from chat-bridge or dashboard (use MCP)
+    - [ ] Chat messages written to BOTH log (LPUSH) AND pub/sub (PUBLISH)
+    - [ ] Notifications written to BOTH channel (PUBLISH) AND log (LPUSH)
+    - [ ] Consumer groups created idempotently with MKSTREAM
+    - [ ] Message ack discipline: ack on success, skip ack on failure
+    - [ ] TTLs set correctly per data class table above
+  """
+}
