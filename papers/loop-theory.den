@@ -1,0 +1,155 @@
+module papers.`loop-theory`
+
+proposal LoopTheory {
+  title  "Loop theory: a locked oracle, one editable surface, keep or discard"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Unattended improvement works when a scorer the proposer cannot change judges one change at a time and Git keeps or resets it; the architecture does the work, not the model."
+  claims "The same six-step loop appears in ML training search, symbolic mathematics and message optimisation: the mechanism is identical, only the domain changes",
+         "A language model in a loop is a navigator of a structured combinatorial space, never the oracle",
+         "A proposer that can touch the scorer optimises the score instead of the goal, so the scorer and everything it depends on is locked",
+         "Maximum experiment velocity is one over oracle latency; early failure detection multiplies it",
+         "A plateau means the current direction is spent, not the problem: banning the winning approach forces a new solution class",
+         "The human edits the program that instructs the proposer, never the candidate; the evolved program is the durable asset",
+         "The loop is an executable today: loop.run in the Singularity Python SDK, verified by make test-loop"
+  evidence "Observed: loop.run took a bubble sort from 82,094 comparisons to 1,767 in four kept iterations (recipes/loops.md, 2026-12-16)",
+           "Reported by cited sources: 600 candidates with over 80 percent pruned automatically (arXiv 2603.04735); about 100 experiments a night (autoresearch)",
+           "Argued, not measured here: the marketing loop and the compounding advantage of an evolved program"
+  origin "Adapted from the author's 2026 research notes on loops",
+         "Inspired by karpathy/autoresearch, https://github.com/karpathy/autoresearch; no code copied"
+  cites  "https://github.com/karpathy/autoresearch",
+         "https://arxiv.org/abs/2603.04735",
+         "https://github.com/bboxy450/bboxy450-singularity/blob/main/recipes/loops.md",
+         "https://github.com/bboxy450/bboxy450-singularity/blob/main/recipes/autoresearch.md",
+         "https://github.com/bboxy450/bboxy450-singularity/issues/101"
+  body """
+    # Loop theory
+
+    ## The pattern
+
+    ```
+    LOCKED ORACLE       immutable reality check
+          |
+    PROPOSER            navigates a combinatorial space
+          |
+    CANDIDATE           one specific modification
+          |
+    NUMBER              hard feedback, immediately
+          |
+    KEEP OR DISCARD     advance state or reset
+          |
+    REPEAT              inside a budget
+    ```
+
+    The search space is too large to enumerate and the oracle is too slow to try
+    everything. The number is the bridge: it prunes fast enough that systematic
+    search becomes tractable.
+
+    ## Three systems, one mechanism
+
+    | Part | autoresearch | Cosmic string integral | Message optimisation |
+    |---|---|---|---|
+    | Locked oracle | `evaluate_bpb()` in `prepare.py` | High-precision numerical value of the integral | Scoring rule fixed in `baseline.md` |
+    | Proposer | Agent reading `program.md` | Model plus PUCT tree search | Agent reading `loop_program.md` |
+    | Candidate | One change to `train.py` | One LaTeX expression and its generated evaluator | One variable in `template.json` |
+    | Number | `val_bpb` after a 5 minute run | Absolute error, or the exception | Reply rate after a fixed window |
+    | Keep or discard | `git commit` or `git reset` | Advance or prune the tree node | Template advances or is restored |
+    | Cumulative state | Branch history | Search tree | Experiment log and history |
+    | What the human edits | `program.md` | System prompts and constraints | `loop_program.md` |
+
+    ## When a problem fits
+
+    1. **Computable ground truth.** A cheap, unambiguous oracle exists.
+    2. **Large but structured space.** Finite kinds of move, unbounded combinations.
+    3. **Solutions live in a known space.** The win is a non-obvious combination of
+       existing tools, not a new object.
+    4. **Feedback prunes fast.** Most candidates die without review.
+    5. **An escape from local maxima.** Something can forbid the current winner.
+
+    It breaks when the oracle is expensive, slow or noisy, when attribution is
+    ambiguous, or when the answer needs a genuinely new concept.
+
+    ## The rules that fall out
+
+    **The model is not the oracle.** It generates valid candidates quickly from
+    patterns it has seen. Reality culls. A model without the loop gives confident
+    error; a loop without the model is brute force over an intractable space.
+
+    **Draw the line before writing agent code.** List what the proposer may
+    touch. Lock the rest in the harness.
+
+    | System | Proposer touches | Harness owns |
+    |---|---|---|
+    | autoresearch | `train.py` | data preparation, Git, timer, evaluation |
+    | Cosmic strings | one expression | validator, tree search, pruning |
+    | Message loop | `template.json` | baseline, scoring, deployment, windows |
+
+    **Oracle latency is the ceiling.** Velocity is at most `1 / oracle_latency`
+    per lane. Parallel lanes add throughput, not per-lane speed. Detecting failure
+    at 30 percent of the window roughly triples velocity for failing candidates.
+
+    **Ban the winner to leave a plateau.** In the cosmic string work, once
+    monomial expansions worked they were forbidden, which forced spectral methods
+    and then the Gegenbauer expansion whose weight function cancels the
+    singularity. Six solution classes were found instead of one.
+
+    **Iterate on the loop, not the output.** The program after thousands of
+    experiments encodes what was learned. Agents are interchangeable; the program
+    is not.
+
+    ## The executable
+
+    Singularity ships the command-scored case as `loop` inside `python_execute`.
+    Every part of the theory maps to a tool that already existed:
+
+    | Theory | Tool |
+    |---|---|
+    | Workspace the loop may reset | A linked Git worktree from `workspace_prepare` |
+    | Locked oracle | An argv whose last stdout line is `{"metric": number}`; every file it reads is named in `locked` |
+    | One editable surface | `surface=[paths]`; anything else is `out_of_surface` |
+    | Proposer | A Python function, a headless agent argv, or a worker seat's `task_report` |
+    | Keep or discard | A signed commit, or `git reset` |
+    | Experiment log | `.loop/ledger.jsonl`, one row and one commit per attempt |
+    | Budget | `iterations`, `seconds`, `plateau`, `usage`, counted from the ledger so a restart cannot reset it |
+    | Clock | A background `python_execute` run and its completion wake; `cron` plus `loop.step` for slow oracles |
+    | Negative prompting | The `## Banned` list in the program |
+
+    ```python
+    loop.run(worktree, surface=["candidate.py"], locked=["score.py"],
+             oracle=["python3", "score.py"], propose=propose, program="program.md",
+             budget={"iterations": 20, "plateau": 5})
+    ```
+
+    ```mermaid
+    stateDiagram-v2
+      [*] --> Proposing
+      Proposing --> Scoring: one change inside the surface
+      Proposing --> Discarded: out_of_surface or oracle_changed
+      Scoring --> Kept: metric better
+      Scoring --> Discarded: worse, crash, timeout, no_metric
+      Kept --> Proposing: commit, ledger row
+      Discarded --> Proposing: reset, ledger row
+      Proposing --> Stopped: budget, plateau, usage
+      Stopped --> [*]
+    ```
+
+    Stop reasons are data: `iterations`, `seconds`, `plateau`, `usage`,
+    `oracle_changed_between_runs`, `already_running`. An interrupted iteration is
+    settled once on the next call with one `interrupted` row.
+
+    In the swarm form a worker seat proposes and an Oracle seat scores. Each
+    `task_report` is one proposal; each verdict returns as the reason of a
+    `task_reject`, which wakes the worker for the next change. The worker never
+    sees the verdict before it reports and cannot change what scores it.
+
+    ## Open
+
+    - **Attribution in multi-stage funnels.** A fast oracle can optimise the wrong
+      variable when the real outcome arrives later.
+    - **Noise.** A noisy oracle needs a minimum improvement, not strict better.
+    - **The program as a candidate.** A loop over program versions scored by
+      learning velocity is unbuilt.
+    - **No formal model of the controller yet.** `make test-loop` is a process test.
+  """
+}

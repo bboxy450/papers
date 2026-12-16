@@ -1,0 +1,85 @@
+module papers.`agent-collaboration-entropy`
+
+proposal AgentCollaborationEntropy {
+  title  "Agent collaboration and entropy: do not copy the workaround"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Human collaboration patterns are workarounds for human limits; copying them into agent systems copies the workaround instead of the need."
+  claims "Meetings, tickets, reviews and early ambiguity reduction exist because humans have small working memory, slow communication and high coordination cost",
+         "Agents do not share those limits, so the right question is what collaboration looks like without them",
+         "Strong prior opinion clamps a high-entropy system before it has produced signal",
+         "Ambiguity can be allowed early when the system has feedback loops, memory, versioning, recovery paths and verification",
+         "A spec is an evolving coordination object refined from failed outputs, not a document that must be right the first time"
+  evidence "Argued from practice building a Git-shaped knowledge base for agents; no measurement",
+           "Open questions are listed as open"
+  origin "Adapted from a dictated log dated 2026-07-07; personal detail removed"
+  body """
+    # Agent collaboration and entropy
+
+    ## The tension
+
+    We model agent collaboration on human collaboration. Humans collaborate the
+    way they do because of human limits:
+
+    - limited working memory
+    - slow communication
+    - social coordination cost
+    - fear of ambiguity
+    - the need to compress shared context
+    - cognitive and emotional load
+
+    Agents have different limits. Copying the human pattern risks copying the
+    workaround and missing the need underneath it.
+
+    The better question: what does collaboration look like when the collaborators
+    do not have human cognitive limits?
+
+    ## Opinion as a constraint
+
+    Agents work in a high-entropy space. An operator who clamps hard on belief
+    gets in the way of outputs that work. What helps is operational surrender:
+
+    - let the system explore
+    - let outputs be messy before they are useful
+    - resist collapsing the search space early
+    - stop treating uncertainty as failure
+    - stop fighting entropy before it has produced signal
+
+    ## Spec anxiety
+
+    Writing a spec carries pressure to get it right in one pass, and a moment
+    where the spec looks broken and unusable. That moment is a learning problem,
+    not only a tooling problem. Spec writing is a skill developed under
+    uncertainty.
+
+    ## What follows
+
+    Human collaboration reduces ambiguity early because humans are expensive,
+    slow and fragile. Agent collaboration can keep ambiguity longer when the
+    system provides:
+
+    - feedback loops
+    - memory
+    - versioning
+    - recovery paths
+    - verification
+    - a way to refine the spec after seeing output
+
+    ```
+    rough intent -> generated artifact -> mismatch -> refined spec -> better artifact
+    ```
+
+    A knowledge base for agents is therefore a collaboration substrate for
+    high-entropy creation, not only storage.
+
+    ## Open questions
+
+    - Which parts of human collaboration are true coordination primitives, and
+      which are workarounds for human limits?
+    - What is agent-native collaboration if meetings, tickets, pull requests and
+      IDE workflows are not copied literally?
+    - Can specs evolve through failed outputs instead of being correct upfront?
+    - How much entropy should be preserved before structure is forced?
+  """
+}

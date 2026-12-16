@@ -1,0 +1,113 @@
+module papers.`database-as-message-bus`
+
+proposal DatabaseAsMessageBus {
+  title  "The database as message bus: three row primitives replace the coordination layer"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Multi-agent coordination needs no broker, queue or lock service: a conditional UPDATE, a polled status column and one coalesced deferred row express mutex, messaging and backpressure in a single Postgres."
+  claims "A conditional UPDATE that returns the row is a distributed mutex: no row back means another agent holds the claim",
+         "Keeping the claim and the live execution in separate columns lets a later run adopt a crashed run's claim with no cleanup job",
+         "A status column that workers poll is a message queue: the row is the message and the status change is the acknowledgement",
+         "An append-only table with a sequence number is an event stream; the reader's last sequence is its offset",
+         "Merging every wakeup that arrives while an agent is busy into one deferred row is backpressure without a queue",
+         "An in-process lock is the fast path and the database is the guarantee; neither is enough alone",
+         "The agent touches one row through an API; locking, scheduling, merging and logging belong to the infrastructure"
+  evidence "Observed in 2026 by reading the schema and service source of Paperclip, an open multi-agent orchestrator; the SQL below is a restatement, not a quotation",
+           "Not measured here: where the pattern stops scaling"
+  origin "Written for this corpus from the author's 2026 source reading; Paperclip is a third-party project and its design is credited to its authors"
+  body """
+    # The database as message bus
+
+    | Need | Row primitive |
+    |---|---|
+    | Distributed mutex | conditional `UPDATE ... RETURNING` |
+    | Message queue | rows with a status column |
+    | Acknowledgement | `UPDATE` the status to claimed |
+    | Dead letter | `UPDATE` the status to failed |
+    | Event stream | append-only table with a sequence number |
+    | Consumer offset | "rows after sequence N" |
+    | Backpressure | one deferred row per agent and task, merged in place |
+    | Scheduler | insert a wakeup unless a run is active |
+    | Claim expiry | a lock timestamp and a stuck-run sweep |
+    | Audit log | an append-only activity table |
+
+    No broker, no lock service, no job queue, no event bus.
+
+    ## 1. The conditional update is the mutex
+
+    ```sql
+    UPDATE task
+    SET owner = :agent, claim_run = :run, exec_run = :run, status = 'in_progress'
+    WHERE id = :task
+      AND status IN ('todo', 'backlog', 'blocked')
+      AND (owner IS NULL OR (owner = :agent AND (claim_run IS NULL OR claim_run = :run)))
+      AND (exec_run IS NULL OR exec_run = :run)
+    RETURNING *;
+    ```
+
+    One transaction wins. Every other caller gets zero rows and reports a
+    conflict. There is no check-then-act window.
+
+    Two columns, not one: `claim_run` says which run took the task and `exec_run`
+    says which run is working on it now. When a run dies, `exec_run` goes stale and
+    the same agent's next run adopts the claim. Nothing has to notice the crash.
+
+    ## 2. A status column is the queue
+
+    A wakeup request moves through `queued`, `claimed`, `merged`, `deferred`,
+    `completed` or `failed`. A run moves through `queued`, `running`, then one of
+    `succeeded`, `failed`, `cancelled`, `timed_out`. A task moves through
+    `backlog`, `todo`, `in_progress`, `in_review`, `done`, with `blocked` returning
+    to `todo`.
+
+    Send is an insert. Receive is a select on the status. Acknowledge is an update.
+
+    A consumer that wants a run's output polls an append-only event table for
+    rows after the last sequence it saw, a few times a second, until the run's
+    status is terminal. That is an offset-based log with no socket.
+
+    ## 3. One deferred row is the backpressure
+
+    An agent is busy and three more wakeups arrive for the same task. Queueing
+    them all means three stale runs. Instead:
+
+    - the first wakeup inserts one deferred row;
+    - each later wakeup updates that row, merging its context and incrementing a
+      merge counter;
+    - when the agent is free it takes the single row, which holds everything.
+
+    N requests become one run. The counter records how many were merged.
+
+    ## Two layers of locking
+
+    Inside one server process, requests for the same agent are chained so they do
+    not race each other to the database. Across processes, the conditional update
+    decides. The first is speed, the second is correctness.
+
+    ## The line between agent and harness
+
+    | System | The agent touches | The harness owns |
+    |---|---|---|
+    | A training-search loop | one file | data, Git, timer, evaluation |
+    | An asset-optimisation loop | one asset | baseline, scoring, deployment |
+    | This orchestrator | one task row, through an API | claims, scheduling, merging, budgets |
+
+    Many agents can then share one database with no coordination code in any of
+    them. See [[loop-theory]] for the same line drawn around a scorer.
+
+    ## What still needs design
+
+    - the task schema: which fields carry context to the agent
+    - the status transitions: what done means for each kind of work
+    - the wakeup trigger: assignment, timer or callback
+    - the shape of the context snapshot the agent reads on waking
+
+    ## Limits
+
+    Polling costs queries; `LISTEN/NOTIFY` and `SKIP LOCKED` exist when it
+    matters. The pattern is old (job queues built on Postgres are common); what
+    is notable is that it covers every coordination need of an agent system.
+    Before adding infrastructure, ask whether rows can express it.
+  """
+}

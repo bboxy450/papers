@@ -1,0 +1,139 @@
+module papers.`datapacks`
+
+proposal Datapacks {
+  title  "Datapacks: one executable that carries data and its provenance"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "A dataset should ship as a single native executable holding the data, its original bytes, its lineage and the runtime to query it, so an agent can answer where a result came from without the source files, Git or a service."
+  claims "The unit of distribution is the executable: data, originals, provenance, search indexes, embeddings, skills and query runtime in one file",
+         "Provenance is a dedicated checksummed section of the container, not a sidecar, and stays inside the encryption boundary",
+         "Declared claims and observed facts are separate: a source-declared author, a Git identity or an imported model name is retained as a claim and never promoted to verified authorship",
+         "Integrity is not identity: checksums protect against corruption and authenticate no publisher",
+         "Unknown is reported as unknown; no author, date or history is fabricated",
+         "A content signature compares two datapacks by item, text and byte overlap, so a copied dataset is detected after repackaging",
+         "Every interface is machine-first: CLI, stdio MCP and HTTP share one operation set and return one JSON document with next steps"
+  evidence "Observed: the ontology crate, version 1.0.1 on crates.io, and its packaged documents docs/provenance.md, docs/format.md and docs/signatures.md",
+           "Not verified here: behaviour on very large datapacks and third-party reproduction"
+  origin "Adapted from the ontology crate README and docs, https://crates.io/crates/ontology"
+  cites  "https://crates.io/crates/ontology",
+         "https://crates.io/crates/ontology-docs",
+         "https://www.w3.org/TR/prov-dm/",
+         "https://slsa.dev/spec/v1.2/build-provenance",
+         "https://spec.c2pa.org/specifications/specifications/2.4/specs/C2PA_Specification.html",
+         "https://openlineage.io/docs/spec/object-model/"
+  body """
+    # Datapacks
+
+    ```sh
+    cargo install ontology
+    ontology build ./documents --name manual --output ./manual
+    ./manual inspect
+    ./manual search 'ownership'
+    ./manual provenance DOCUMENT_ID --view graph
+    ./manual mcp-config
+    ```
+
+    A datapack is built from a folder, a Git repository, an Obsidian vault,
+    documents or harness logs. `.ontology` is the intermediate container; the
+    executable is what ships. It needs no runtime files, network, compiler or
+    model service.
+
+    ## The question a datapack must answer
+
+    Where did this result come from, what changed it, who or what did the work,
+    and which exact bytes and model were involved? The answer travels inside the
+    executable.
+
+    ## Container
+
+    Format 6. A 32-byte header, eleven directory entries, then payload sections.
+    Each entry holds a four-byte kind, a codec, offset, stored length, decoded
+    length and the SHA-256 of the stored bytes. Unknown versions, kinds or
+    codecs, overlaps, gaps, duplicates, trailing data and checksum mismatches are
+    rejected.
+
+    | Section | Holds |
+    |---|---|
+    | MANF | manifest, counts, packaging provenance, model identities |
+    | DOCS | documents and chunks with exact citation ranges |
+    | FTS_ | BM25 postings |
+    | VECT | embedding rows |
+    | IMET, IDAT | image metadata and original image bytes |
+    | SKIL | agent skills and their resources |
+    | AMET, ADAT | attachment metadata and original attachment bytes |
+    | LINK | links and references with evidence, direction and score |
+    | PRVN | the source, activity and agent provenance graph, hashes and retained history |
+
+    The final
+    executable's own checksum is computed when queried; storing it inside the
+    hashed payload would be circular.
+
+    ## What was taken from existing systems
+
+    | System | Pattern | Taken |
+    |---|---|---|
+    | W3C PROV | entities, activities, agents and explicit relations | a small typed lineage graph with stable IDs; PROV-O JSON-LD export |
+    | Workflow Run RO-Crate | metadata travels with the data | the full lineage is bundled; reading it needs no service |
+    | OpenLineage | producers emit run events with real inputs and outputs | record operations actually performed; invent no dependency |
+    | DVC | a lockfile of resolved parameters and content hashes | record effective parameters and digests, not a command template |
+    | MLflow datasets | digests and source descriptors | source identity kept apart from normalised-content identity |
+    | SLSA | subjects bound to digests, builder identity | package versions, Git revision, machine, packager; unknown stays unknown |
+    | C2PA | assertions validated by hashes and signatures | integrity checks kept distinct from authenticated identity |
+    | Datomic, XTDB | immutable facts, system time and valid time | capture time kept apart from event dates; validity only when declared |
+
+    These are patterns taken, not claims of conformance. A datapack is not a
+    signed SLSA or C2PA attestation.
+
+    ## Four questions an origin trace answers
+
+    1. **Can the original be retrieved?** Sources carry a byte SHA-256 and a
+       locator, compared against the embedded content. Metadata cannot assert an
+       original is embedded when it is absent.
+    2. **Who claimed responsibility?** Source-declared authors, Git authors, Git
+       committers and processing agents have separate roles. The account that
+       packaged the data is not its author. No signature is verified.
+    3. **What work produced this object?** Typed edges connect documents, chunks,
+       images, models and activities to their real inputs. `contains` and
+       `references` are separate from derivation: citing a document does not mean
+       it produced the citing object.
+    4. **Which history was captured?** Git revision nodes keep commit metadata and
+       real parent IDs. Date order never creates an ancestry edge. A truncated
+       history says so.
+
+    ## Clocks
+
+    `captured_at` is when the producer observed a source. It is independent of
+    the reproducible packaging date. Git author and committer dates are
+    unverified event clocks. Filesystem dates can change on copy. An incomplete
+    date keeps its raw text and a null comparable time. `valid_from` and
+    `valid_to` are kept only when declared; a creation date is never turned into
+    a validity interval.
+
+    ## Content signatures
+
+    ```sh
+    ./my-datapack signature > my.signature.json
+    ./another-datapack compare my.signature.json
+    ontology compare old.ontology new.ontology
+    ```
+
+    Three independent views (items, text, bytes) each return similarity, distance
+    and directional containment. There is no blended score across unrelated
+    content types. Input executables are read without being executed.
+
+    ## Before anything is packaged
+
+    The first `package`, `build` or `pack` writes `ontology-sanitize.toml` and
+    stops. The operator reviews the redaction rules (keys, credentials, names,
+    emails), then repeats the command. Sanitisation is a reviewed step, not a
+    silent default.
+
+    ## Limits
+
+    - Checksums do not authenticate a publisher.
+    - Imported vectors carry their model name as a claim.
+    - A datapack snapshot is not a transaction log and not a bitemporal database.
+    - File-backed large datapacks disclose catalogue-only coverage at the root.
+  """
+}

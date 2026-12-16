@@ -1,0 +1,145 @@
+module papers.`provenance-four-layers`
+
+proposal ProvenanceFourLayers {
+  title  "Provenance at four layers: bytes, records, reasoning and tests"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "An agent system can only be trusted as far as each of its outputs traces to a digest, a signer, the inputs that influenced it and a falsifiable claim that it was tested; these are four separate layers with four separate mechanisms."
+  claims "Provenance is four questions at four layers: which bytes, which record and signer, which inputs influenced the reasoning, and which tests ran",
+         "Across all four the same rules hold: digest not path, builder is not signer, a log plus a signature and never one without the other",
+         "Attribution is never invented: when several producers are plausible the record stays unowned until one claims it under its key",
+         "A claim and a verified fact are different record kinds at every layer; a label is never stronger than its evidence",
+         "Execution on someone else's machine cannot be proven with consumer hardware today, but a false tests-passed claim can be made falsifiable, attributable and economically irrational",
+         "Similarity-based influence edges are a retrieval aid, not a causal proof"
+  evidence "Observed: Singularity's provenance spec and its provenance_* tools; the ontology crate 1.0.1; the author's reasoning-graph and evidence-ladder prototypes and proof-of-tests concept",
+           "Not verified here: the proof-of-tests enforcement layer is a concept with research, not a deployed network"
+  origin "Adapted from specs/singularity/provenance.md in this corpus",
+         "Layers 3 and 4 are adapted from the author's own prototypes and concept notes"
+  cites  "https://github.com/bboxy450/bboxy450-singularity/blob/main/.bboxy/specs/provenance.md",
+         "https://crates.io/crates/ontology",
+         "https://www.w3.org/TR/prov-dm/",
+         "https://slsa.dev/spec/v1.2/build-provenance",
+         "https://docs.sigstore.dev/"
+  body """
+    # Provenance at four layers
+
+    | Layer | Question | Mechanism | Where |
+    |---|---|---|---|
+    | Bytes | Which exact data, from which source? | Checksummed lineage section inside the shipped executable | Datapacks ([[datapacks]]) |
+    | Records | Who wrote this record, from what, under which key? | Signed frontmatter digests and a hash-chained activity log | Singularity knowledge base |
+    | Reasoning | What influenced this answer? | A per-session graph of intents, tool results and synthesis; an append-only evidence ladder | Reasoning graph, evidence ladder |
+    | Tests | Was the suite really run on this code? | A signed, logged attestation over a Merkle transcript, with spot checks | Proof of tests |
+
+    ## Shared rules
+
+    - **Digest, not path.** A thing is named by the hash of its bytes.
+    - **Builder is not signer.** The process that produced an output and the key
+      that vouches for it are recorded separately.
+    - **Sign bytes through a pre-authentication encoding**, so reordering a header
+      cannot break or forge a signature.
+    - **A log plus a signature.** A signature without an ordered log cannot show
+      omission; a log without signatures cannot show authorship.
+    - **Declare inputs before acceptance.** `derived_from` must be complete for a
+      record to be accepted.
+    - **Never invent attribution.** Unknown stays unknown.
+
+    ## Layer 1: bytes
+
+    A datapack carries its lineage in a dedicated section: sources with byte
+    digests and locators, activities, agents, parameters and model identities.
+    Source-declared authors and Git identities are retained as claims. Checksums
+    detect corruption; they authenticate nobody. See [[datapacks]].
+
+    ## Layer 2: records
+
+    Every record in a Singularity knowledge base carries:
+
+    ```yaml
+    created_by: seat:<ulid>
+    derived_from: [<wikilink to each input>{evidence:2}]
+    provenance:
+      digest: sha256:<body bytes>
+      frontmatter_digest: sha256:<frontmatter without provenance>
+      signer: seat:<ulid>
+      sig: <Ed25519 over PAE("bboxy/item/v1", frontmatter_digest || digest)>
+      log: <activity log position>
+    ```
+
+    The activity log holds one PROV-shaped line per status transition, artifact
+    event, delegation, report and acceptance:
+    `{seq, prev_hash, ts, activity, agent, used, generated, task, commit, verify_result}`,
+    hash-chained, with signed checkpoints.
+
+    The provenance graph has nodes `markdown, artifact, activity, seat, grant, root`
+    and edges `generated, used, wasAttributedTo, wasAssociatedWith, actedOnBehalfOf`.
+    It must answer: who touched this, from what, under which key; what did this
+    seat produce today; which accepted items derive from an unverified input.
+
+    Two decisions matter beyond this system:
+
+    - When more than one seat matches a detected artifact, the record gets
+      `produced_by: null`, `grade: inferred` and a bounded candidate list. A later
+      authenticated claim resolves it.
+    - A detection made by an observer is attributed to a seat but signed by the
+      observer, never by a key the observer does not hold.
+
+    Agents query it with `provenance_search`, `provenance_get`,
+    `provenance_lineage`, `provenance_history` and `provenance_verify`. A valid
+    local signature is separate from account-key trust, full-chain audit and
+    proof that declared lineage caused an output.
+
+    ## Layer 3: reasoning
+
+    An agent expands (searches, fetches, reads, spawns) and then contracts toward
+    an answer. Two mechanisms record that:
+
+    **Reasoning graph.** Harness hooks post a node for every prompt and tool
+    result. Node types: `intent, web_search, web_fetch, file_read, bash, agent,
+    synthesis, compression_cut`. Content is chunked with a sliding window (512
+    tokens, 128 stride), embedded locally, and joined by cosine-similarity edges.
+    A `compression_cut` node marks where context was compacted, which is where
+    lineage is otherwise lost.
+
+    **Evidence ladder.** A multi-model query appends one entry per stage:
+    `QUERY, DECOMPOSE, MODEL_EXECUTE, CONSENSUS, VERIFY, CONCLUDE`. Append-only: no
+    mutation, no deletion. Each entry has an actor, content, a confidence and
+    metadata. See [[convergence-pipeline]].
+
+    The limit is plain: a similarity edge says two texts are close, not that one
+    caused the other. The ladder records what each stage emitted, not why.
+
+    ## Layer 4: tests
+
+    The problem: a maintainer receives changes from agents and wants proof that
+    the project's own suite ran green against that exact code, on the
+    contributor's compute.
+
+    What is provable: not execution. Consumer hardware cannot attest a workload.
+    What is achievable: make a false claim falsifiable, publicly attributable
+    and not worth making.
+
+    1. The repository commits a **test contract**: pinned command, pinned runner
+       image digest, determinism level. It lives in the tree being attested, so
+       it cannot be swapped.
+    2. The contributor's harness runs the contract hermetically, builds a
+       **Merkle transcript** of per-test results, wraps it in an in-toto/DSSE
+       attestation whose subject is the Git tree hash, signs it keylessly and
+       logs it to a transparency log.
+    3. The maintainer verifies signature, identity, subject equals the head,
+       contract digest, freshness and all-green, in milliseconds, with no CI.
+    4. Enforcement: random spot checks of a Merkle shard at a rate scaled by
+       reputation, agreement across independent submitters, and canary branches
+       with known-failing tests. A caught lie is a portable signed fraud proof.
+
+    Honest agents pay almost nothing because they already ran the tests.
+
+    ## What is missing
+
+    - Layers are not yet joined: a datapack does not cite the record signature
+      of the task that built it, and a test attestation does not cite the
+      reasoning graph of the session that wrote the patch.
+    - Signing by a seat whose key lives on another host is undecided.
+    - Export of the activity log to a public transparency log is designed, not built.
+  """
+}

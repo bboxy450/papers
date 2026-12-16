@@ -1,0 +1,6 @@
+[package]
+name = "bboxy450-servitor"
+version = "0.2.0"
+edition = "2024"
+license-file = "LICENSE"
+description = "The guest side of a bboxy WASM cartridge. Copied from https://github.com/bboxy450/bboxy450-singularity/tree/main/crates/bboxy450-servitor"

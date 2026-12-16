@@ -1,0 +1,7 @@
+{
+  "name": "bboxy450-papers",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": ["/"] },
+  "routes": [{ "pattern": "papers.bboxy450.lol", "custom_domain": true }]
+}

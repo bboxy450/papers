@@ -1,0 +1,95 @@
+module papers.`convergence-pipeline`
+
+proposal ConvergencePipeline {
+  title  "The convergence pipeline: never depend on one model, and keep the disagreement"
+  status Published on date"2026-12-16"
+  author "Boxy (bboxy450)"
+  contact "bboxy450@gmail.com"
+  intent "Fan a query out to several models, classify how they agree instead of averaging them, and record every stage in an append-only ladder, so the caller receives the disagreement as structured signal with its evidence."
+  claims "A single model answer hides whether the question is settled; the shape of agreement across models is information",
+         "Agreement has four useful classes: STABLE, CONTESTED, SPLIT and INVERSION, and an inversion outranks any agreement score",
+         "The pipeline does not collapse contradictions: agreed claims and disputed claims are returned separately",
+         "Every stage appends to an evidence ladder that is never mutated, so the final answer can be audited back to each model's raw response",
+         "Policy checks run before fan-out and after consensus, as a separate service from the models"
+  evidence "Observed: the author's prototype services and their documented routes and thresholds",
+           "Not verified here: accuracy of the lexical similarity and negation-pattern inversion detector; no benchmark is published with the services"
+  origin "Adapted from the author's 2026 prototype of the pipeline"
+  body """
+    # The convergence pipeline
+
+    The theory is [[conflict-of-thought]]: in contested domains disagreement is
+    signal. This is the service form.
+
+    ## Stages
+
+    ```mermaid
+    flowchart LR
+      Q[Query] --> P[Pre-flight policy check]
+      P --> F[Fan out to every configured model]
+      F --> E[(Evidence ladder)]
+      F --> C[Consensus engine]
+      C --> V[Post-consensus policy check]
+      V --> R[Result: stability, agreed, disputed, evidence link]
+      C --> E
+      V --> E
+    ```
+
+    1. Query received.
+    2. Pre-flight policy check.
+    3. Fan out to all configured providers in parallel; a missing provider is skipped.
+    4. Each model response is appended to the evidence ladder, success or failure.
+    5. All responses go to the consensus engine.
+    6. Policy check on the combined output.
+    7. Structured result with provenance.
+
+    ## Consensus without collapse
+
+    Given the responses, the engine computes:
+
+    - pairwise semantic similarity (TF-IDF cosine)
+    - inversion detection: direct contradiction by negation and antonym patterns
+    - an agreement score from 0 to 100, the mean pairwise similarity
+    - agreed claims: sentences supported by at least 60 percent of models
+    - disputed claims: content where models diverge
+
+    | Class | Rule |
+    |---|---|
+    | `STABLE` | agreement at least 70, no inversion |
+    | `CONTESTED` | agreement 40 to 69, no inversion |
+    | `SPLIT` | agreement under 40 across three or more models |
+    | `INVERSION` | any two models directly contradict |
+
+    The final answer keeps each model's text attributed to it. Nothing is merged
+    into one voice.
+
+    ## The evidence ladder
+
+    | Step | Records |
+    |---|---|
+    | `QUERY` | the query as submitted |
+    | `DECOMPOSE` | how it was broken down for fan-out |
+    | `MODEL_EXECUTE` | one entry per model response |
+    | `CONSENSUS` | agreement score and stability class |
+    | `VERIFY` | the policy check result |
+    | `CONCLUDE` | the final answer with provenance |
+
+    Append-only. `GET /evidence/:query_id` returns the whole ladder and an export
+    for audit.
+
+    ## For an agent
+
+    The pipeline is exposed as MCP tools: `converge_query`,
+    `get_evidence_ladder`, `check_compliance`, `list_model_disagreements`. Read
+    `stability` first. On `INVERSION` or `SPLIT`, read the disputed claims and the
+    ladder before using the answer.
+
+    ## Limits
+
+    - Lexical similarity misreads paraphrase as disagreement and shared
+      boilerplate as agreement.
+    - Models from one family share errors; agreement among them is weaker
+      evidence than the score suggests.
+    - A ladder proves what was recorded, not that the recorder was honest; see
+      [[provenance-four-layers]].
+  """
+}

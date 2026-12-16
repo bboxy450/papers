@@ -1,0 +1,19 @@
+[package]
+name = "viewer"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The whole guest side, one file, copied here so you can read and change it.
+bboxy450-servitor = { path = "bboxy450-servitor" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+
+# Its own workspace: builds the same inside any other project.
+[workspace]
